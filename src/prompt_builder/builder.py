@@ -478,6 +478,7 @@ class PromptBuilder:
             )
             return
 
+        start = len(lines)
         lines.append("Стоп-слова и нежелательные формулировки:")
         category_limit = stop_words_budget.entry_limit or effective_limits.stop_words_category
         for category, words in list(stop_words.items())[:category_limit]:
@@ -492,8 +493,8 @@ class PromptBuilder:
             included=True,
             reason_codes=[ReasonCode.BLOCK_INCLUDED],
             empty=False,
-            char_count=sum(len(line) for line in lines[-len(stop_words) - 1 :]),
-            entries_count=len(stop_words),
+            char_count=sum(len(line) for line in lines[start:]),
+            entries_count=len(lines) - start - 1,
         )
 
     def _process_evaluation_block(
