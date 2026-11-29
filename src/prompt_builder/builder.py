@@ -735,7 +735,7 @@ class PromptBuilder:
         after_len = len("".join(lines))
 
         included = (after_len > before_len) and (block_cfg.title in "\n".join(lines))
-        empty = included and (after_len == before_len)
+        empty = after_len == before_len
         char_count = after_len - before_len
         entries_added = current_total - before_entries
 
