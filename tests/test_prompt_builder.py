@@ -1146,6 +1146,52 @@ def test_process_stop_words_block(builder: PromptBuilder) -> None:
     assert "category1: word1, word2" in lines[1]
 
 
+def test_process_stop_words_block_char_count_ignores_previous_lines(
+    builder: PromptBuilder,
+) -> None:
+    """Регресс: char_count/entries_count не должны зависеть от чужих строк.
+
+    На HEAD 30a8fae/84b1c09 срез lines[-len(stop_words)-1:] захватывает
+    строки, добавленные до блока, если таковые есть. В рабочем пути блок
+    вызывается первым (lines пуст), поэтому дефект скрыт; при прямом вызове
+    он проявляется завышенным char_count и завышенным entries_count
+    (пустые и не-списки категории тоже считаются).
+    """
+    from src.config_types import BlockBudget, KnowledgeBudget
+
+    kb = make_mock_kb({"stop_words": {"a": ["w1"], "b": [], "c": "не список"}})
+    req = KnowledgeBlockRequest(
+        text="test",
+        primary_tags=set(),
+        expanded_tags=set(),
+        budget=KnowledgeBudget(
+            {"stop_words": BlockBudget(entry_limit=10, char_budget=None, enabled=True)}
+        ),
+        domain="blog",
+        intent=None,
+        overlays=[],
+        include_few_shot=False,
+        total_few_shot_used=0,
+        limits=LimitsConfig(stop_words_category=5, stop_words_items=5),
+    )
+    lines: list[str] = ["чужая 1", "чужая 2"]
+    trace = AssemblyTrace()
+
+    builder._process_stop_words_block(kb, req, lines, trace, req.limits)
+
+    # Чужие строки не тронуты
+    assert lines[:2] == ["чужая 1", "чужая 2"]
+    # Добавлены заголовок и одна непустая категория
+    added = lines[2:]
+    assert len(added) == 2
+    # char_count считает только добавленные строки
+    assert trace.blocks[0].char_count == sum(len(s) for s in added)
+    # entries_count — только реально выведенные категории
+    assert trace.blocks[0].entries_count == 1
+    # По решению 2 (карта §7): заголовок в промпте → блок включён
+    assert trace.blocks[0].included is True
+
+
 def test_process_evaluation_block(builder: PromptBuilder) -> None:
     """Проверяет _process_evaluation_block."""
     kb = make_mock_kb({"evaluation_techniques": {"technique1": "description"}})
