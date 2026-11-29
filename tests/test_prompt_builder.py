@@ -1363,6 +1363,72 @@ def test_process_registry_block_includes_block_when_eligible():
     assert trace.blocks[0].included is True
 
 
+def test_process_registry_block_marks_empty_when_kb_block_added_nothing():
+    """Регресс D2: empty=True, если блок допущен, но не добавил текста.
+
+    До правки empty = included and (after_len == before_len) — недостижимое
+    условие, потому что included требует after_len > before_len.
+    """
+    builder = PromptBuilder()
+    lines = []
+    meta = {}
+    req = KnowledgeBlockRequest(
+        text="test",
+        primary_tags=set(),
+        expanded_tags=set(),
+        budget=KnowledgeBudget(
+            {"grammar": BlockBudget(entry_limit=5, char_budget=None, enabled=True)}
+        ),
+        domain="blog",
+        intent=None,
+        overlays=[],
+        include_few_shot=False,
+        total_few_shot_used=0,
+        limits=LimitsConfig(),
+        storytelling_enabled=True,
+        marketing_enabled=False,
+        antiai_enabled=False,
+        rhetoric_enabled=False,
+        nkrj_enabled=False,
+        editorial_enabled=False,
+        return_trace=True,
+        semantic_rerank=False,
+    )
+    kb = make_mock_kb({"grammar_errors": []})
+    block_cfg = KBBlockConfig(
+        name="grammar",
+        budget_key="grammar",
+        retrieval_fn=lambda *args, **kwargs: ([], FallbackStage.EMPTY, 0),
+        append_fn=_append_rule_entries,
+        title="Грамматические ориентиры:",
+        kb_attr=None,
+        uses_structural_call=False,
+        candidate_attr="grammar_candidates",
+    )
+    trace = AssemblyTrace()
+
+    # _process_kb_block ничего не добавляет — заменяем через patch
+    with patch("src.prompt_builder.builder._process_kb_block", return_value=0):
+        builder._process_registry_block(
+            block_cfg,
+            kb,
+            req,
+            lines,
+            meta,
+            0,
+            trace,
+            LimitsConfig(),
+        )
+
+    diag = trace.blocks[0]
+    assert diag.eligible is True
+    assert diag.included is False
+    assert diag.empty is True
+    assert ReasonCode.BLOCK_SKIPPED in diag.reason_codes
+    assert diag.char_count == 0
+    assert diag.entries_count == 0
+
+
 def test_process_registry_block_skips_block_when_budget_disabled():
     """Проверяет, что блок пропускается при отключённом бюджете."""
     builder = PromptBuilder()
