@@ -277,7 +277,7 @@ def test_confidence_note_inserted_for_tag_only_stage(builder: PromptBuilder) -> 
     )
     test_registry = [test_config]
 
-    with patch("src.prompt_builder.builder.KB_BLOCK_REGISTRY", test_registry):
+    with patch("src.prompt_builder.kb_assembly.KB_BLOCK_REGISTRY", test_registry):
         result = builder.build(
             text="Тестовый текст без совпадений.",
             domain="blog",
@@ -384,7 +384,7 @@ def test_confidence_note_appears_only_once_per_block(builder: PromptBuilder) -> 
     )
     test_registry = [test_config]
 
-    with patch("src.prompt_builder.builder.KB_BLOCK_REGISTRY", test_registry):
+    with patch("src.prompt_builder.kb_assembly.KB_BLOCK_REGISTRY", test_registry):
         result = builder.build(
             text="Тестовый текст без совпадений.",
             domain="blog",
@@ -422,7 +422,7 @@ def test_confidence_note_position_before_rules(builder: PromptBuilder) -> None:
     )
     test_registry = [test_config]
 
-    with patch("src.prompt_builder.builder.KB_BLOCK_REGISTRY", test_registry):
+    with patch("src.prompt_builder.kb_assembly.KB_BLOCK_REGISTRY", test_registry):
         result = builder.build(
             text="Тестовый текст без совпадений.",
             domain="blog",
@@ -533,7 +533,7 @@ def test_process_kb_block_grammar() -> None:
 def test_process_kb_block_skips_disabled(builder: PromptBuilder) -> None:
     """Блок с enabled=False не должен обрабатываться в _build_knowledge_block."""
     mock_process = MagicMock()
-    with patch("src.prompt_builder.builder._process_kb_block", mock_process):
+    with patch("src.prompt_builder.kb_assembly._process_kb_block", mock_process):
         budget = KnowledgeBudget(
             {
                 "grammar": BlockBudget(entry_limit=5, char_budget=None, enabled=False),
@@ -585,7 +585,7 @@ def test_build_knowledge_block_order(builder: PromptBuilder) -> None:
         return ctx.total_few_shot_used
 
     with patch(
-        "src.prompt_builder.builder._process_kb_block", side_effect=mock_process
+        "src.prompt_builder.kb_assembly._process_kb_block", side_effect=mock_process
     ) as mock_proc:
         data = {
             "grammar_errors": [{"wrong": "g"}],
@@ -662,7 +662,7 @@ def test_allow_storytelling_false(builder: PromptBuilder) -> None:
 
     with (
         patch("src.prompt_builder.builder.load_domain_config", return_value=domain_config),
-        patch("src.prompt_builder.builder._process_kb_block", side_effect=mock_process),
+        patch("src.prompt_builder.kb_assembly._process_kb_block", side_effect=mock_process),
     ):
         builder.build(
             text="Тестовый текст.",
@@ -1408,7 +1408,7 @@ def test_process_registry_block_marks_empty_when_kb_block_added_nothing():
     trace = AssemblyTrace()
 
     # _process_kb_block ничего не добавляет — заменяем через patch
-    with patch("src.prompt_builder.builder._process_kb_block", return_value=0):
+    with patch("src.prompt_builder.kb_assembly._process_kb_block", return_value=0):
         builder._process_registry_block(
             block_cfg,
             kb,

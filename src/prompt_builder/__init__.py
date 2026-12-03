@@ -53,7 +53,7 @@ from src.shared_contracts import (
     ALLOWED_OVERLAYS,
 )
 
-from .builder import KnowledgeBlockRequest, PromptBuilder
+from .builder import PromptBuilder
 from .config_loaders import (
     load_core_config,
     load_domain_config,
@@ -63,7 +63,12 @@ from .config_loaders import (
     load_overlay_config,
     load_overlay_configs,
 )
-from .contracts import BuildOptions, BuildRequest, BuildResult
+from .contracts import (
+    BuildOptions,
+    BuildRequest,
+    BuildResult,
+    KnowledgeBlockRequest,
+)
 from .defaults import (
     ALLOWED_EDIT_LEVELS,
     ALLOWED_KB_LIMIT_KEYS,
