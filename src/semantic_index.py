@@ -256,6 +256,63 @@ class SemanticIndex:
                 parts.extend(v for v in value if isinstance(v, str) and v.strip())
         return " ".join(parts)
 
+    def _cache_meta_matches(self, meta: dict[str, Any], expected_count: int) -> bool:
+        """Проверяет метаданные кеша: формат, fingerprint, count, модель."""
+        if meta.get("format_version") != _CACHE_FORMAT_VERSION:
+            logger.debug(
+                "SemanticIndex: кеш с несовместимой версией формата (%s != %s)",
+                meta.get("format_version"),
+                _CACHE_FORMAT_VERSION,
+            )
+            return False
+
+        expected_fp = _cache_fingerprint(
+            [self._entry_to_text(e) for e in self.entries],
+            self.model_name,
+        )
+        if meta.get("fingerprint") != expected_fp:
+            logger.debug("SemanticIndex: кеш не соответствует входным записям")
+            return False
+
+        if meta.get("count") != expected_count:
+            logger.debug(
+                "SemanticIndex: кеш устарел (count %s != %s)",
+                meta.get("count"),
+                expected_count,
+            )
+            return False
+
+        if meta.get("model") != self.model_name:
+            logger.debug("SemanticIndex: кеш от другой модели, пересчитываю")
+            return False
+
+        return True
+
+    def _validate_loaded_embeddings(self, meta: dict[str, Any], expected_count: int) -> bool:
+        """Проверяет размерность и array_sha256 у self.embeddings после np.load."""
+        # self.embeddings уже установлен в _load_cache до вызова.
+        embeddings = self.embeddings
+        if embeddings is None:
+            return False
+        if embeddings.ndim != 2:
+            logger.warning(
+                "SemanticIndex: кеш embeddings имеет неверную размерность: %d",
+                embeddings.ndim,
+            )
+            return False
+        if embeddings.shape[0] != expected_count:
+            logger.warning(
+                "SemanticIndex: кеш embeddings содержит %d строк, ожидалось %d",
+                embeddings.shape[0],
+                expected_count,
+            )
+            return False
+        actual_array_sha = _array_sha256(embeddings)
+        if meta.get("array_sha256") != actual_array_sha:
+            logger.warning("SemanticIndex: array_sha256 не совпадает с метаданными")
+            return False
+        return True
+
     def _load_cache(self, expected_count: int) -> bool:
         """Загружает кеш embeddings, если он актуален. Возвращает True при успехе."""
         try:
@@ -265,32 +322,7 @@ class SemanticIndex:
             with _CACHE_META_PATH.open(encoding="utf-8") as f:
                 meta = json.load(f)
 
-            if meta.get("format_version") != _CACHE_FORMAT_VERSION:
-                logger.debug(
-                    "SemanticIndex: кеш с несовместимой версией формата (%s != %s)",
-                    meta.get("format_version"),
-                    _CACHE_FORMAT_VERSION,
-                )
-                return False
-
-            expected_fp = _cache_fingerprint(
-                [self._entry_to_text(e) for e in self.entries],
-                self.model_name,
-            )
-            if meta.get("fingerprint") != expected_fp:
-                logger.debug("SemanticIndex: кеш не соответствует входным записям")
-                return False
-
-            if meta.get("count") != expected_count:
-                logger.debug(
-                    "SemanticIndex: кеш устарел (count %s != %s)",
-                    meta.get("count"),
-                    expected_count,
-                )
-                return False
-
-            if meta.get("model") != self.model_name:
-                logger.debug("SemanticIndex: кеш от другой модели, пересчитываю")
+            if not self._cache_meta_matches(meta, expected_count):
                 return False
 
             # SEC: явный allow_pickle=False — защита от исполнения
@@ -308,26 +340,7 @@ class SemanticIndex:
                 dtype=np.float32,
             )
 
-            if self.embeddings.ndim != 2:
-                logger.warning(
-                    "SemanticIndex: кеш embeddings имеет неверную размерность: %d",
-                    self.embeddings.ndim,
-                )
-                self.embeddings = None
-                return False
-
-            if self.embeddings.shape[0] != expected_count:
-                logger.warning(
-                    "SemanticIndex: кеш embeddings содержит %d строк, ожидалось %d",
-                    self.embeddings.shape[0],
-                    expected_count,
-                )
-                self.embeddings = None
-                return False
-
-            actual_array_sha = _array_sha256(self.embeddings)
-            if meta.get("array_sha256") != actual_array_sha:
-                logger.warning("SemanticIndex: array_sha256 не совпадает с метаданными")
+            if not self._validate_loaded_embeddings(meta, expected_count):
                 self.embeddings = None
                 return False
 
