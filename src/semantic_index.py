@@ -9,9 +9,12 @@ Embeddings кешируются в файл kb_embeddings.npy и пересчи�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,6 +26,10 @@ logger = logging.getLogger(__name__)
 _CACHE_PATH = Path(__file__).parent.parent / "knowledge_base" / "kb_embeddings.npy"
 _CACHE_META_PATH = Path(__file__).parent.parent / "knowledge_base" / "kb_embeddings_meta.json"
 
+# Версия формата метаданных кеша.
+# Увеличивается при несовместимых изменениях структуры или семантики.
+_CACHE_FORMAT_VERSION = 1
+
 # Ревизия модели закреплена конкретным commit SHA в Hugging Face
 # (main на 2025-12-30, e8ed3b0c8bbf4fb6984c3de043bf7d2f4e5969ae).
 # Это защищает от supply-chain атаки: если содержимое тега main
@@ -32,6 +39,23 @@ _SEMANTIC_MODEL_REVISION = "e8ed3b0c8bbf4fb6984c3de043bf7d2f4e5969ae"
 # Type aliases
 SemanticEntry = dict[str, Any]
 SearchResult = tuple[SemanticEntry, float]
+
+
+def _array_sha256(arr: np.ndarray) -> str:
+    """Возвращает sha256-хеш байтового представления массива."""
+    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
+
+
+def _cache_fingerprint(texts: list[str], model_name: str) -> str:
+    """Возвращает sha256-хеш от канонического JSON входов построения кеша."""
+    payload = {
+        "format_version": _CACHE_FORMAT_VERSION,
+        "model": model_name,
+        "model_revision": _SEMANTIC_MODEL_REVISION,
+        "texts": texts,
+    }
+    canon = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
 class SemanticIndex:
@@ -241,6 +265,22 @@ class SemanticIndex:
             with _CACHE_META_PATH.open(encoding="utf-8") as f:
                 meta = json.load(f)
 
+            if meta.get("format_version") != _CACHE_FORMAT_VERSION:
+                logger.debug(
+                    "SemanticIndex: кеш с несовместимой версией формата (%s != %s)",
+                    meta.get("format_version"),
+                    _CACHE_FORMAT_VERSION,
+                )
+                return False
+
+            expected_fp = _cache_fingerprint(
+                [self._entry_to_text(e) for e in self.entries],
+                self.model_name,
+            )
+            if meta.get("fingerprint") != expected_fp:
+                logger.debug("SemanticIndex: кеш не соответствует входным записям")
+                return False
+
             if meta.get("count") != expected_count:
                 logger.debug(
                     "SemanticIndex: кеш устарел (count %s != %s)",
@@ -285,6 +325,12 @@ class SemanticIndex:
                 self.embeddings = None
                 return False
 
+            actual_array_sha = _array_sha256(self.embeddings)
+            if meta.get("array_sha256") != actual_array_sha:
+                logger.warning("SemanticIndex: array_sha256 не совпадает с метаданными")
+                self.embeddings = None
+                return False
+
             return True
 
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
@@ -295,22 +341,50 @@ class SemanticIndex:
 
     def _save_cache(self, count: int) -> None:
         """Сохраняет embeddings и метаданные на диск."""
+        npy_path = _CACHE_PATH
+        meta_path = _CACHE_META_PATH
+        npy_tmp = npy_path.with_name(f"{npy_path.name}.tmp-{uuid.uuid4().hex}")
+        meta_tmp = meta_path.with_name(f"{meta_path.name}.tmp-{uuid.uuid4().hex}")
         try:
-            # self.embeddings гарантированно установлен в build() до вызова
-            # _save_cache(); mypy не выводит это межпроцедурно.
-            np.save(str(_CACHE_PATH), cast(np.ndarray, self.embeddings))
+            embeddings = cast(np.ndarray, self.embeddings)
+            fingerprint = _cache_fingerprint(
+                [self._entry_to_text(e) for e in self.entries],
+                self.model_name,
+            )
+            array_sha = _array_sha256(embeddings)
+
+            with open(npy_tmp, "wb") as f:
+                np.save(f, embeddings, allow_pickle=False)
+
             meta = {
+                "format_version": _CACHE_FORMAT_VERSION,
                 "count": count,
                 "model": self.model_name,
+                "model_revision": _SEMANTIC_MODEL_REVISION,
+                "fingerprint": fingerprint,
+                "array_sha256": array_sha,
                 "built_at": time.time(),
             }
-            with _CACHE_META_PATH.open("w", encoding="utf-8") as f:
+            with meta_tmp.open("w", encoding="utf-8") as f:
                 json.dump(meta, f, ensure_ascii=False, indent=2)
-            logger.info("SemanticIndex: кеш сохранён (%s)", _CACHE_PATH)
+
+            os.replace(npy_tmp, npy_path)
+            os.replace(meta_tmp, meta_path)
+            logger.info("SemanticIndex: кеш сохранён (%s)", npy_path)
         except (OSError, ValueError, TypeError) as exc:
             # Не удалось записать кеш (диск, права доступа, формат) —
             # не критично, индекс остаётся в памяти.
             logger.warning("SemanticIndex: не удалось сохранить кеш: %s", exc)
+        finally:
+            for _tmp in (npy_tmp, meta_tmp):
+                try:
+                    _tmp.unlink(missing_ok=True)
+                except OSError as cleanup_err:
+                    logger.debug(
+                        "SemanticIndex: не удалось удалить временный файл %s: %s",
+                        _tmp,
+                        cleanup_err,
+                    )
 
 
 # ------------------------------------------------------------------
