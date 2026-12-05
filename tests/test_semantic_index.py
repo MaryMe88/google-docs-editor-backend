@@ -294,3 +294,376 @@ def test_ensure_semantic_index_returns_same_instance(
     assert index1 is not None
     assert index1 is index2
     assert mock_model.encode.call_count == 1
+
+
+# ============================================================================
+# K1: файловый кэш должен отвергать чужие embeddings при совпадении count+model
+# ============================================================================
+
+
+def test_cache_rejected_when_entries_differ_but_count_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Кэш от набора X не должен приниматься для Y, если count и model совпадают."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries_x = [{"name": "a", "description": "text X"}]
+    entries_y = [{"name": "b", "description": "text Y"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx_x = SemanticIndex()
+        idx_x.build(entries_x)
+        encode_calls_after_x = mock_model.encode.call_count
+
+        idx_y = SemanticIndex()
+        idx_y.build(entries_y)
+        encode_calls_after_y = mock_model.encode.call_count
+
+    assert encode_calls_after_x == 1, "X должен вызвать encode ровно один раз"
+    assert encode_calls_after_y == 2, (
+        "Y должен пересчитать embeddings, а не принять кэш X; "
+        f"encode.call_count={encode_calls_after_y} (cache hit = баг K1)"
+    )
+
+
+# ============================================================================
+# K1: перестановка записей
+# ============================================================================
+
+
+def test_cache_rejected_when_entry_order_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Перестановка записей той же длины должна приводить к пересчёту."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries_ab = [
+        {"name": "a", "description": "text A"},
+        {"name": "b", "description": "text B"},
+    ]
+    entries_ba = [
+        {"name": "b", "description": "text B"},
+        {"name": "a", "description": "text A"},
+    ]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2], [0.3, 0.4]])
+        mock_get_model.return_value = mock_model
+
+        idx_ab = SemanticIndex()
+        idx_ab.build(entries_ab)
+        calls_after_ab = mock_model.encode.call_count
+
+        idx_ba = SemanticIndex()
+        idx_ba.build(entries_ba)
+        calls_after_ba = mock_model.encode.call_count
+
+    assert calls_after_ab == 1, "первый build должен вызвать encode ровно один раз"
+    assert calls_after_ba == 2, (
+        "перестановка записей должна приводить к пересчёту; " f"encode.call_count={calls_after_ba}"
+    )
+
+
+# ============================================================================
+# K1: полный cache hit при совпадении записей и модели
+# ============================================================================
+
+
+def test_cache_hit_when_entries_and_model_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Повторный build с теми же входами использует кэш, encode не вызывается."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx1 = SemanticIndex()
+        idx1.build(entries)
+        calls_after_first = mock_model.encode.call_count
+
+        idx2 = SemanticIndex()
+        idx2.build(entries)
+        calls_after_second = mock_model.encode.call_count
+
+    assert calls_after_first == 1
+    assert calls_after_second == 1, (
+        "повторный build с теми же входами должен использовать кэш; "
+        f"encode.call_count={calls_after_second}"
+    )
+    assert idx2.embeddings is not None
+    assert idx2.embeddings.shape == (1, 2)
+
+
+# ============================================================================
+# K1: смена имени модели
+# ============================================================================
+
+
+def test_cache_rejected_when_model_name_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Другое имя модели должно приводить к пересчёту, а не к кэш-хиту."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx_a = SemanticIndex(model_name="model-a")
+        idx_a.build(entries)
+        calls_after_a = mock_model.encode.call_count
+
+        idx_b = SemanticIndex(model_name="model-b")
+        idx_b.build(entries)
+        calls_after_b = mock_model.encode.call_count
+
+    assert calls_after_a == 1
+    assert calls_after_b == 2, (
+        "другое имя модели должно приводить к пересчёту; " f"encode.call_count={calls_after_b}"
+    )
+
+
+# ============================================================================
+# K1: смена revision модели
+# ============================================================================
+
+
+def test_cache_rejected_when_model_revision_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Другая revision модели должна приводить к пересчёту."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        monkeypatch.setattr("src.semantic_index._SEMANTIC_MODEL_REVISION", "rev-1")
+        idx1 = SemanticIndex()
+        idx1.build(entries)
+        calls_after_first = mock_model.encode.call_count
+
+        monkeypatch.setattr("src.semantic_index._SEMANTIC_MODEL_REVISION", "rev-2")
+        idx2 = SemanticIndex()
+        idx2.build(entries)
+        calls_after_second = mock_model.encode.call_count
+
+    assert calls_after_first == 1
+    assert calls_after_second == 2, (
+        "другая revision модели должна приводить к пересчёту; "
+        f"encode.call_count={calls_after_second}"
+    )
+
+
+# ============================================================================
+# K1: старая meta без новых полей
+# ============================================================================
+
+
+def test_cache_rejected_when_meta_is_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Старая meta без format_version/fingerprint/array_sha256 должна отвергаться."""
+    npy_path = tmp_path / "e.npy"
+    meta_path = tmp_path / "e.json"
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", npy_path)
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", meta_path)
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    import json
+
+    import numpy as np
+
+    np.save(str(npy_path), np.asarray([[9.9, 9.9]], dtype=np.float32), allow_pickle=False)
+    meta_path.write_text(
+        json.dumps(
+            {
+                "count": 1,
+                "model": "cointegrated/rubert-tiny2",
+                "built_at": 0.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx = SemanticIndex()
+        idx.build(entries)
+        calls = mock_model.encode.call_count
+
+    assert calls == 1, (
+        "старая meta без новых полей должна приводить к пересчёту; " f"encode.call_count={calls}"
+    )
+
+
+# ============================================================================
+# K1: array_sha256 не совпадает с meta
+# ============================================================================
+
+
+def test_cache_rejected_when_array_sha256_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Если .npy изменён при сохранённой meta, кэш должен быть отвергнут."""
+    npy_path = tmp_path / "e.npy"
+    meta_path = tmp_path / "e.json"
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", npy_path)
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", meta_path)
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    import numpy as np
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx1 = SemanticIndex()
+        idx1.build(entries)
+        calls_after_first = mock_model.encode.call_count
+
+        # Порти́м .npy, не трогая meta
+        arr = np.load(str(npy_path), allow_pickle=False)
+        np.save(str(npy_path), arr + 0.5, allow_pickle=False)
+
+        idx2 = SemanticIndex()
+        idx2.build(entries)
+        calls_after_second = mock_model.encode.call_count
+
+    assert calls_after_first == 1
+    assert calls_after_second == 2, (
+        "array_sha256 mismatch должен приводить к пересчёту; "
+        f"encode.call_count={calls_after_second}"
+    )
+
+
+# ============================================================================
+# K1: force_rebuild игнорирует валидный кэш
+# ============================================================================
+
+
+def test_cache_force_rebuild_ignores_valid_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """force_rebuild=True должен пересчитать embeddings даже при валидном кэше."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx1 = SemanticIndex()
+        idx1.build(entries)
+        calls_after_first = mock_model.encode.call_count
+
+        idx2 = SemanticIndex()
+        idx2.build(entries, force_rebuild=True)
+        calls_after_second = mock_model.encode.call_count
+
+    assert calls_after_first == 1
+    assert calls_after_second == 2, (
+        "force_rebuild=True должен вызвать encode повторно; "
+        f"encode.call_count={calls_after_second}"
+    )
+
+
+# ============================================================================
+# K1: ошибка записи кэша не ломает готовый индекс
+# ============================================================================
+
+
+def test_cache_save_failure_keeps_index_in_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Если запись кэша падает, build() завершается и индекс остаётся готовым."""
+    npy_path = tmp_path / "e.npy"
+    meta_path = tmp_path / "e.json"
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", npy_path)
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", meta_path)
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        with patch("src.semantic_index.os.replace", side_effect=OSError("disk full (test)")):
+            idx = SemanticIndex()
+            idx.build(entries)
+
+    assert idx.is_ready() is True, "индекс должен остаться готовым в памяти"
+    assert idx.embeddings is not None
+    assert idx.embeddings.shape == (1, 2)
+
+    leftover_tmp = list(tmp_path.glob("*.tmp-*"))
+    assert leftover_tmp == [], f"временные файлы не удалены: {leftover_tmp}"
+
+
+# ============================================================================
+# K1: повреждённый .npy отвергается
+# ============================================================================
+
+
+def test_cache_rejected_when_npy_is_corrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Мусор в .npy при валидной meta должен приводить к пересчёту."""
+    npy_path = tmp_path / "e.npy"
+    meta_path = tmp_path / "e.json"
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", npy_path)
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", meta_path)
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        idx1 = SemanticIndex()
+        idx1.build(entries)
+        calls_after_first = mock_model.encode.call_count
+
+        # Портим .npy: пишем мусорные байты. Meta остаётся валидной.
+        npy_path.write_bytes(b"not-a-valid-npy-file" * 4)
+
+        idx2 = SemanticIndex()
+        idx2.build(entries)
+        calls_after_second = mock_model.encode.call_count
+
+    assert calls_after_first == 1
+    assert calls_after_second == 2, (
+        "повреждённый .npy должен приводить к пересчёту; " f"encode.call_count={calls_after_second}"
+    )
