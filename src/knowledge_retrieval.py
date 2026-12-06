@@ -495,13 +495,13 @@ def _semantic_rerank(
 ) -> list[dict[str, Any]]:
     if not entries or not query or not query.strip() or semantic_weight <= 0:
         return entries
+    if service is None:
+        # Явный сервис не передан — rerank не выполняется.
+        # Fallback на _default_service убран: иначе запрос одного
+        # приложения мог бы использовать индекс другого.
+        return entries
     try:
-        if service is not None:
-            index = service.ensure("cointegrated/rubert-tiny2")
-        else:
-            from src.semantic_index import ensure_semantic_index
-
-            index = ensure_semantic_index()
+        index = service.ensure("cointegrated/rubert-tiny2")
         if index is None or not index.is_ready():
             return entries
     except ImportError:

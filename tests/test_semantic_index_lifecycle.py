@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 
 from src.main import lifespan
-from src.semantic_index import get_default_semantic_index_service
+from src.semantic_index import SemanticIndexService, get_default_semantic_index_service
 
 
 def _setup_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +44,10 @@ async def test_lifespan_exposes_semantic_index_on_app_state(
                     return_value=fake_entries,
                 ):
                     async with lifespan(app_test):
-                        assert app_test.state.semantic_index is get_default_semantic_index_service()
+                        # A1: per-app сервис, не глобальный singleton.
+                        service = app_test.state.semantic_index
+                        assert isinstance(service, SemanticIndexService)
+                        assert service is not get_default_semantic_index_service()
 
 
 @pytest.mark.asyncio
@@ -98,3 +101,33 @@ async def test_lifespan_stores_entries_for_lazy_init(
                         service = app_test.state.semantic_index
                         assert service.has_entries() is True
                         assert service.get() is None
+
+
+@pytest.mark.asyncio
+async def test_two_apps_have_separate_semantic_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Два активных приложения не должны делить один SemanticIndexService."""
+    _setup_env(monkeypatch)
+    app_a = FastAPI()
+    app_b = FastAPI()
+    fake_entries = [{"id": "1", "name": "grammar"}]
+
+    with patch("src.main.PromptBuilder") as mock_builder_cls:
+        mock_builder = MagicMock()
+        mock_builder.load_full_kb = MagicMock()
+        mock_builder_cls.return_value = mock_builder
+        with patch("src.main.run_startup_checks"):
+            with patch("src.main.load_scoring_weights"):
+                with patch(
+                    "src.main._collect_semantic_entries",
+                    return_value=fake_entries,
+                ):
+                    async with lifespan(app_a):
+                        async with lifespan(app_b):
+                            service_a = app_a.state.semantic_index
+                            service_b = app_b.state.semantic_index
+
+                            assert service_a is not service_b, (
+                                "два активных приложения делят один сервис — " "изоляция нарушена"
+                            )

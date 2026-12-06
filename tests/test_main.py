@@ -409,11 +409,15 @@ async def test_lifespan_calls_load_full_kb() -> None:
     mock_builder.get_available_intents = MagicMock(return_value=set())
     mock_builder.get_available_overlays = MagicMock(return_value=set())
 
-    # Мокаем set_semantic_entries, чтобы проверить, что она вызывается с записями
-    with patch("src.main.set_semantic_entries") as mock_set_entries:
-        with patch("src.main.PromptBuilder", return_value=mock_builder):
-            with patch("src.main.run_startup_checks"):
-                with patch("src.main.load_scoring_weights"):
+    # A1: записи сохраняются в per-app сервис, модульная обёртка больше
+    # не используется. Записи проверяем через app.state.semantic_index.
+    with patch("src.main.PromptBuilder", return_value=mock_builder):
+        with patch("src.main.run_startup_checks"):
+            with patch("src.main.load_scoring_weights"):
+                with patch(
+                    "src.main._collect_semantic_entries",
+                    return_value=[{"id": "1", "name": "grammar"}],
+                ):
                     with patch.dict(
                         os.environ,
                         {
@@ -428,8 +432,8 @@ async def test_lifespan_calls_load_full_kb() -> None:
 
     # Проверяем, что load_full_kb был вызван
     mock_builder.load_full_kb.assert_called_once()
-    # Проверяем, что set_semantic_entries вызван (хотя бы один раз)
-    mock_set_entries.assert_called_once()
+    # Проверяем, что записи сохранены в сервис приложения
+    assert app_test.state.semantic_index.has_entries() is True
 
 
 def test_collect_semantic_entries_uses_loaded_kb() -> None:
