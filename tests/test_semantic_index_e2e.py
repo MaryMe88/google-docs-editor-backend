@@ -5,11 +5,12 @@
 retrieval_fn -> _apply_semantic_rerank_if_needed -> _semantic_rerank ->
 service.ensure) и не подменяется на _default_service где-то по пути.
 
-Важно: conftest.py:186 (session-autouse mock_semantic_rerank) патчит
-src.knowledge_retrieval._semantic_rerank. В этих тестах локально
-восстанавливаем оригинал через patch(...), импортированный на module
-level (до применения фикстуры — тот же паттерн, что в
-test_semantic_index_wiring.py:14). conftest.py не меняется.
+История: изначально conftest.py содержал session-autouse
+mock_semantic_rerank, патчивший src.knowledge_retrieval._semantic_rerank.
+В CF.1 этот мок удалён; вместо него conftest.py изолирует файловый
+кэш (_isolate_semantic_cache → _CACHE_PATH/_CACHE_META_PATH = tmp_path).
+Локальный patch(..., _REAL_RERANK) сохранён как защита от будущих
+изменений conftest.py.
 """
 
 from __future__ import annotations
