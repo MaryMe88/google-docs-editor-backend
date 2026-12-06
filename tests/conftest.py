@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -179,18 +179,20 @@ def reset_semantic_index():
 
 
 # ---------------------------------------------------------------------------
-# Фикстура для мока _semantic_rerank (дополнительная защита)
+# Фикстура для изоляции файлового кэша embeddings
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True, scope="session")
-def mock_semantic_rerank():
+@pytest.fixture(autouse=True)
+def _isolate_semantic_cache(tmp_path, monkeypatch):
+    """Изолирует _CACHE_PATH/_CACHE_META_PATH на tmp_path для каждого теста.
+
+    Заменяет прежнюю session-autouse mock_semantic_rerank: тесты получают
+    реальное поведение _semantic_rerank, а knowledge_base/kb_embeddings.*
+    защищён от записи.
     """
-    Мокает _semantic_rerank, чтобы он не выполнял реальный поиск по индексу,
-    а возвращал исходный список записей без изменений.
-    """
-    with patch(
-        "src.knowledge_retrieval._semantic_rerank",
-        side_effect=lambda entries, query, *args, **kwargs: entries,
-    ):
-        yield
+    import src.semantic_index as si
+
+    monkeypatch.setattr(si, "_CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr(si, "_CACHE_META_PATH", tmp_path / "e.json")
+    yield
