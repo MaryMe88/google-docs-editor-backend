@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from src.prompt_builder import PromptBuilder
-from src.semantic_index import SemanticIndex
+from src.semantic_index import SemanticIndex, SemanticIndexService
 
 # ============================================================================
 # Фикстуры
@@ -667,3 +667,73 @@ def test_cache_rejected_when_npy_is_corrupt(
     assert calls_after_second == 2, (
         "повреждённый .npy должен приводить к пересчёту; " f"encode.call_count={calls_after_second}"
     )
+
+
+# ============================================================================
+# A1: set_entries() инвалидирует готовый индекс
+# ============================================================================
+
+
+def test_set_entries_invalidates_built_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """После set_entries([]) ранее готовый индекс не должен быть доступен."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        service = SemanticIndexService()
+        service.set_entries(entries)
+        idx1 = service.ensure("cointegrated/rubert-tiny2")
+        assert idx1 is not None, "ensure должен построить индекс при наличии записей"
+        assert service.get() is idx1
+
+        service.set_entries([])
+
+        assert service.get() is None, (
+            "старый индекс должен быть сброшен при set_entries(); "
+            "сейчас service.get() возвращает прежний объект"
+        )
+        idx2 = service.ensure("cointegrated/rubert-tiny2")
+        assert idx2 is None, "ensure без записей должен вернуть None"
+
+
+# ============================================================================
+# A1: ensure(model_name) перестраивает индекс при смене модели
+# ============================================================================
+
+
+def test_ensure_rebuilds_when_model_name_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ensure() должен вернуть индекс с той моделью, которую запросили."""
+    monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
+    monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
+
+    entries = [{"name": "a", "description": "text A"}]
+
+    with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
+        mock_model = MagicMock()
+        mock_model.encode = MagicMock(return_value=[[0.1, 0.2]])
+        mock_get_model.return_value = mock_model
+
+        service = SemanticIndexService()
+        service.set_entries(entries)
+
+        idx_a = service.ensure("test-model-a")
+        assert idx_a is not None, "ensure должен построить индекс при наличии записей"
+        assert idx_a.model_name == "test-model-a"
+
+        idx_b = service.ensure("test-model-b")
+        assert idx_b is not None
+        assert idx_b is not idx_a, "при смене модели должен быть новый индекс"
+        assert idx_b.model_name == "test-model-b", (
+            "ensure() должен перестроить индекс под запрошенную модель; "
+            f"сейчас model_name={idx_b.model_name}"
+        )

@@ -22,7 +22,7 @@ from src.rate_limit import limiter
 from src.routers.edit import router as edit_router
 from src.routers.health import router as health_router
 from src.scoring_weights import load_scoring_weights
-from src.semantic_index import get_default_semantic_index_service, set_semantic_entries
+from src.semantic_index import SemanticIndexService
 from src.shared_contracts import (
     ALLOWED_DOMAINS,
     ALLOWED_INTENTS,
@@ -125,13 +125,13 @@ async def lifespan(app: FastAPI):
 
     logger.info("PromptBuilder initialized successfully")
     app.state.prompt_builder = prompt_builder
-    app.state.semantic_index = get_default_semantic_index_service()
+    app.state.semantic_index = SemanticIndexService()
 
     try:
         prompt_builder.load_full_kb()
         logger.info("Полная KB загружена для SemanticIndex")
         all_entries = _collect_semantic_entries(app)
-        set_semantic_entries(all_entries)
+        app.state.semantic_index.set_entries(all_entries)
         logger.info(
             "SemanticIndex: записи сохранены, индекс будет построен при "
             "первом запросе с deep_semantic_search=True"

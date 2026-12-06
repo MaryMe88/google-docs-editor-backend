@@ -22,7 +22,7 @@ from unittest.mock import patch
 import pytest
 
 from src.knowledge_retrieval import _semantic_rerank
-from src.semantic_index import reset_semantic_index, set_semantic_entries
+from src.semantic_index import reset_semantic_index
 
 
 @pytest.fixture(autouse=True)
@@ -58,33 +58,52 @@ def test_semantic_rerank_returns_entries_on_model_load_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Ошибка загрузки модели (ImportError из _get_model) — retrieval не падает,
-    entries возвращаются как есть.
+    Ошибка загрузки модели (ImportError из _get_model через явный сервис) —
+    retrieval не падает, entries возвращаются как есть.
     """
     monkeypatch.setattr("src.semantic_index._CACHE_PATH", tmp_path / "e.npy")
     monkeypatch.setattr("src.semantic_index._CACHE_META_PATH", tmp_path / "e.json")
 
-    set_semantic_entries([{"id": "1", "name": "a"}])
+    from src.semantic_index import SemanticIndexService
+
     entries = [{"id": "1"}, {"id": "2"}]
+    real_service = SemanticIndexService()
+    real_service.set_entries([{"id": "1", "name": "a"}])
 
     with patch(
         "src.semantic_index.SemanticIndex._get_model",
         side_effect=ImportError("sentence-transformers not installed"),
     ):
-        result = _semantic_rerank(entries, "some query", semantic_weight=0.35)
+        result = _semantic_rerank(entries, "some query", semantic_weight=0.35, service=real_service)
 
     assert result == entries
 
 
 def test_semantic_rerank_without_entries_does_not_load_model() -> None:
     """
-    Обычный retrieval: индекс не подготовлен (нет entries) —
-    модель не грузится, entries возвращаются как есть.
+    Обычный retrieval: явный сервис без записей — модель не грузится,
+    entries возвращаются как есть.
     """
+    from src.semantic_index import SemanticIndexService
+
     entries = [{"id": "1"}, {"id": "2"}]
+    empty_service = SemanticIndexService()
 
     with patch("src.semantic_index.SemanticIndex._get_model") as mock_get_model:
-        result = _semantic_rerank(entries, "some query", semantic_weight=0.35)
+        result = _semantic_rerank(
+            entries, "some query", semantic_weight=0.35, service=empty_service
+        )
 
     assert result == entries
     mock_get_model.assert_not_called()
+
+
+def test_semantic_rerank_no_fallback_when_service_none() -> None:
+    """service=None означает отказ от rerank, а не поход в _default_service."""
+    entries = [{"id": "1"}, {"id": "2"}]
+
+    with patch("src.semantic_index.ensure_semantic_index") as mock_ensure:
+        result = _semantic_rerank(entries, "some query", semantic_weight=0.35, service=None)
+
+    mock_ensure.assert_not_called()
+    assert result == entries

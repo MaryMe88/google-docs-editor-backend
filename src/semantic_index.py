@@ -421,7 +421,8 @@ class SemanticIndexService:
         return self._index
 
     def set_entries(self, entries: list[dict[str, Any]]) -> None:
-        """Сохраняет записи для ленивого построения индекса."""
+        """Сохраняет записи и инвалидирует ранее построенный индекс."""
+        self._index = None
         self._entries = entries
         logger.info(
             "SemanticIndex: сохранено %d записей для ленивой инициализации",
@@ -429,9 +430,13 @@ class SemanticIndexService:
         )
 
     def ensure(self, model_name: str) -> SemanticIndex | None:
-        """Возвращает индекс, строя его лениво при первом обращении."""
+        """Возвращает индекс, строя его лениво при первом обращении.
+
+        Если готовый индекс построен на другой модели, он перестраивается
+        под запрошенную model_name, чтобы не возвращать несовместимый индекс.
+        """
         index = self._index
-        if index is not None and index.is_ready():
+        if index is not None and index.is_ready() and index.model_name == model_name:
             return index
 
         entries = self._entries
@@ -474,38 +479,46 @@ class SemanticIndexService:
         return index
 
 
+# Legacy-сервис для тестов и обратной совместимости.
+# Production-код использует per-app экземпляр из app.state.semantic_index.
 _default_service = SemanticIndexService()
 
 
 def get_default_semantic_index_service() -> SemanticIndexService:
-    """Возвращает сервис-владелец состояния SemanticIndex по умолчанию.
+    """Возвращает legacy default-сервис (not for new code).
 
-    Используется HTTP-слоем для привязки к app.state и явной передачи
-    вглубь цепочки. Возвращает тот же экземпляр, над которым работают
-    модульные обёртки get_semantic_index/set_semantic_entries/...
+    Production использует per-app экземпляр из app.state.semantic_index.
+    Эта функция и модульные обёртки сохранены для тестов и обратной
+    совместимости.
     """
     return _default_service
 
 
 def get_semantic_index() -> SemanticIndex | None:
-    """Возвращает глобальный индекс, если он инициализирован."""
+    """Legacy: глобальный индекс (not for new code). См. get_default_semantic_index_service."""
     return _default_service.get()
 
 
 def set_semantic_entries(entries: list[dict[str, Any]]) -> None:
-    """Сохраняет записи для ленивого построения индекса (делегирует в сервис)."""
+    """Legacy: сохраняет записи в default-сервис (not for new code).
+
+    Production использует app.state.semantic_index.set_entries().
+    """
     _default_service.set_entries(entries)
 
 
 def ensure_semantic_index(
     model_name: str = "cointegrated/rubert-tiny2",
 ) -> SemanticIndex | None:
-    """Возвращает глобальный индекс, строя его лениво при необходимости."""
+    """Legacy: глобальный индекс с ленивым построением (not for new code).
+
+    Production использует app.state.semantic_index.ensure().
+    """
     return _default_service.ensure(model_name)
 
 
 def reset_semantic_index() -> None:
-    """Сбрасывает глобальное состояние SemanticIndex (для тестов)."""
+    """Legacy: сбрасывает default-сервис (not for new code, только для тестов)."""
     _default_service.reset()
 
 
@@ -515,7 +528,7 @@ def init_semantic_index(
     *,
     force_rebuild: bool = False,
 ) -> SemanticIndex:
-    """Создаёт и строит глобальный индекс немедленно (eager)."""
+    """Legacy: eager построение индекса в default-сервисе (not for new code)."""
     return _default_service.init(
         all_entries,
         model_name,
