@@ -851,8 +851,8 @@ def select_entries(
 ) -> list[dict[str, Any]] | RetrievalResult:
     """Отбирает записи из KB по категории, тексту и тегам с учётом fallback.
 
-    Совместимая обёртка. При return_meta=True делегирует в
-    select_entries_with_meta; при return_meta=False возвращает список.
+    Единый внутренний путь через _select_entries_full; форма ответа задаётся
+    return_meta.
 
     Args:
         kb_or_entries: KB-объект или список записей (для category="structural").
@@ -873,22 +873,7 @@ def select_entries(
     Raises:
         TypeError: Для category="structural", если kb_or_entries не list.
     """
-    if return_meta:
-        return select_entries_with_meta(
-            kb_or_entries=kb_or_entries,
-            text=text,
-            tags=tags,
-            category=category,
-            params=params,
-            limit=limit,
-            candidate_limit=candidate_limit,
-            min_score=min_score,
-            char_budget=char_budget,
-            semantic_rerank=semantic_rerank,
-            semantic_index_service=semantic_index_service,
-        )
-
-    p, entries_source, normalized_text, effective_tags, early = _resolve_selection_inputs(
+    full = _select_entries_full(
         kb_or_entries=kb_or_entries,
         text=text,
         tags=tags,
@@ -899,33 +884,11 @@ def select_entries(
         min_score=min_score,
         char_budget=char_budget,
         semantic_rerank=semantic_rerank,
-        return_meta=False,
-    )
-    if early is not None:
-        return []
-    if entries_source is None:
-        return []
-
-    raw = _select_ranked_entries(
-        entries=entries_source,
-        normalized_text=normalized_text,
-        wanted_tags=effective_tags,
-        limit=limit,
-        params=p,
-    )
-    result = _apply_semantic_rerank_if_needed(
-        raw,
-        category,
-        text,
-        semantic_rerank=p.semantic_rerank,
-        return_meta=False,
         semantic_index_service=semantic_index_service,
     )
-    if not isinstance(result, list):
-        raise RuntimeError(
-            "select_entries: expected list when return_meta=False, " f"got {type(result).__name__}"
-        )
-    return result
+    if return_meta:
+        return full
+    return full.entries
 
 
 _SelectionInputs = tuple[
@@ -1025,7 +988,7 @@ def _apply_semantic_rerank_if_needed(
     return _semantic_rerank(raw, text, semantic_weight=weight, service=semantic_index_service)
 
 
-def select_entries_with_meta(
+def _select_entries_full(
     kb_or_entries: Any,
     text: str,
     tags: Iterable[str],
@@ -1039,32 +1002,10 @@ def select_entries_with_meta(
     semantic_rerank: bool = False,
     semantic_index_service: SemanticIndexService | None = None,
 ) -> RetrievalResult:
-    """Стабильный контракт: всегда возвращает RetrievalResult.
+    """Единый внутренний путь отбора: всегда возвращает RetrievalResult.
 
-    В отличие от select_entries, не принимает return_meta. Если передан
-    params с return_meta=False, он будет заменён на return_meta=True
-    через dataclasses.replace: новый метод по определению возвращает
-    metadata.
-
-    Args:
-        kb_or_entries: KB-объект или список записей (для category="structural").
-        text: Исходный текст для keyword-сравнения.
-        tags: Теги для скоринга.
-        category: Категория отбора.
-        params: Параметры отбора; при None собираются по category.
-        limit: Максимум записей в результате.
-        candidate_limit: Ограничение числа кандидатов до скоринга.
-        min_score: Минимальный скор для включения.
-        char_budget: Бюджет символов на результат.
-        semantic_rerank: Применить семантический re-rank после keyword-отбора.
-
-    Returns:
-        RetrievalResult(entries, stage, dropped_count).
-
-    Raises:
-        TypeError: Для category="structural", если kb_or_entries не list.
-        RuntimeError: Внутренний контракт _select_ranked_entries нарушен
-            (защита от случайного возврата list вместо RetrievalResult).
+    Обе публичные формы (select_entries с return_meta и select_entries_with_meta)
+    делегируют сюда; различие только в извлечении списка на внешней границе.
     """
     p, entries_source, normalized_text, effective_tags, early = _resolve_selection_inputs(
         kb_or_entries=kb_or_entries,
@@ -1101,10 +1042,63 @@ def select_entries_with_meta(
     )
     if not isinstance(reranked, RetrievalResult):
         raise RuntimeError(
-            "select_entries_with_meta: expected RetrievalResult "
+            "_select_entries_full: expected RetrievalResult "
             f"after rerank, got {type(reranked).__name__}"
         )
     return reranked
+
+
+def select_entries_with_meta(
+    kb_or_entries: Any,
+    text: str,
+    tags: Iterable[str],
+    category: Literal["grammar", "style", "logic", "structural"],
+    params: SelectionParams | None = None,
+    limit: int = 10,
+    candidate_limit: int | None = None,
+    min_score: int = 1,
+    char_budget: int | None = None,
+    *,
+    semantic_rerank: bool = False,
+    semantic_index_service: SemanticIndexService | None = None,
+) -> RetrievalResult:
+    """Стабильный контракт: всегда возвращает RetrievalResult.
+
+    Тонкая обёртка над _select_entries_full. Если передан params с
+    return_meta=False, он будет заменён на return_meta=True через
+    dataclasses.replace: новый метод по определению возвращает metadata.
+
+    Args:
+        kb_or_entries: KB-объект или список записей (для category="structural").
+        text: Исходный текст для keyword-сравнения.
+        tags: Теги для скоринга.
+        category: Категория отбора.
+        params: Параметры отбора; при None собираются по category.
+        limit: Максимум записей в результате.
+        candidate_limit: Ограничение числа кандидатов до скоринга.
+        min_score: Минимальный скор для включения.
+        char_budget: Бюджет символов на результат.
+        semantic_rerank: Применить семантический re-rank после keyword-отбора.
+
+    Returns:
+        RetrievalResult(entries, stage, dropped_count).
+
+    Raises:
+        TypeError: Для category="structural", если kb_or_entries не list.
+    """
+    return _select_entries_full(
+        kb_or_entries=kb_or_entries,
+        text=text,
+        tags=tags,
+        category=category,
+        params=params,
+        limit=limit,
+        candidate_limit=candidate_limit,
+        min_score=min_score,
+        char_budget=char_budget,
+        semantic_rerank=semantic_rerank,
+        semantic_index_service=semantic_index_service,
+    )
 
 
 # ---------------------------------------------------------------------------
