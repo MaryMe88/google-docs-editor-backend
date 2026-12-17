@@ -23,19 +23,21 @@ permissions:
 
 # Временно принятые риски (issue #35, пересмотр не позднее 2027-04-10).
 #
-# Все 36 уникальных advisory ниже — две группы:
-#  (A) 6 старых advisory в transformers 4.57.6. Обновление до 5.x
-#      требует отдельной проверки совместимости с torch 2.12.1+cpu
-#      после security-обновления 2026-11-07 (CVE-2026-24747)
-#      (docs/security/2026-10-transformers-audit.md). Все они
-#      требуют trust_remote_code=True или загрузки недоверенной
-#      модели — в нашей конфигурации недостижимы.
-#  (B) 30 новых advisory CVE-2026-144xxx в filelock (декабрь 2026).
+# Все 33 уникальных advisory ниже — две группы:
+#  (A) 30 advisory CVE-2026-144xxx в filelock (декабрь 2026).
 #      Все требуют локального недоверенного пользователя с доступом
 #      к общей lock-директории (shared lock dir, group-writable,
 #      /tmp, drive-root). В production-конфигурации (один аккаунт,
 #      без shared FS с недоверенными пользователями, filelock только
 #      через huggingface_hub/transformers) эти векторы недостижимы.
+#  (B) 3 advisory в setuptools: PYSEC-2025-49, PYSEC-2026-3447,
+#      GHSA-xmj3-9gf7-h52w. Build-time only, pulled by torch;
+#      upgrade блокирован зависимостью torch (`setuptools<82`).
+#
+# 2026-12-17: transformers обновлён 4.57.6 → 5.26.0. 6 старых
+# advisory (PYSEC-2025-217, -2026-2288, -2289, -2290, -3929, -4174)
+# закрыты. Соответствующие --ignore-vuln удалены из обоих job'ов.
+# См. docs/security/2026-10-transformers-audit.md (историческая запись).
 #
 # Запрещено использовать глобальный `--ignore-all`. Каждое исключение
 # должно содержать advisory, причину, issue, дату пересмотра.
@@ -62,12 +64,6 @@ jobs:
         run: python -m pip check
 
       - name: Audit runtime dependencies (blocking)
-        # PYSEC-2025-217   — X-CLIP checkpoint conversion RCE (vision)
-        # PYSEC-2026-2288  — Trainer _load_rng_state() RCE
-        # PYSEC-2026-2289  — config injection RCE (_attn_implementation_internal)
-        # PYSEC-2026-2290  — LightGlue model loading bypass trust_remote_code
-        # PYSEC-2026-3929  — save_pretrained() path traversal
-        # PYSEC-2026-4174  — remote Python file write без consent
         # PYSEC-2025-49    — setuptools: build-time only, pulled by torch
         # PYSEC-2026-3447  — setuptools: build-time only, pulled by torch
         # GHSA-xmj3-9gf7-h52w — setuptools: Windows build-time path escape, pulled by torch
@@ -76,12 +72,6 @@ jobs:
             --progress-spinner off \
             --format=json \
             --output=audit-runtime.json \
-            --ignore-vuln PYSEC-2025-217 \
-            --ignore-vuln PYSEC-2026-2288 \
-            --ignore-vuln PYSEC-2026-2289 \
-            --ignore-vuln PYSEC-2026-2290 \
-            --ignore-vuln PYSEC-2026-3929 \
-            --ignore-vuln PYSEC-2026-4174 \
             --ignore-vuln PYSEC-2025-49 \
             --ignore-vuln PYSEC-2026-3447 \
             --ignore-vuln GHSA-xmj3-9gf7-h52w \
@@ -149,12 +139,6 @@ jobs:
             --progress-spinner off \
             --format=json \
             --output=audit-dev.json \
-            --ignore-vuln PYSEC-2025-217 \
-            --ignore-vuln PYSEC-2026-2288 \
-            --ignore-vuln PYSEC-2026-2289 \
-            --ignore-vuln PYSEC-2026-2290 \
-            --ignore-vuln PYSEC-2026-3929 \
-            --ignore-vuln PYSEC-2026-4174 \
             --ignore-vuln PYSEC-2025-49 \
             --ignore-vuln PYSEC-2026-3447 \
             --ignore-vuln GHSA-xmj3-9gf7-h52w \
