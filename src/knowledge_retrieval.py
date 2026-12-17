@@ -89,8 +89,18 @@ STRUCTURAL_FALLBACK_POLICY = FallbackPolicy(
 
 @dataclass(frozen=True)
 class SelectionParams:
-    """
-    Параметры отбора записей из базы знаний.
+    """Параметры отбора записей из базы знаний.
+
+    При передаче ``params`` в ``select_entries`` /
+    ``select_entries_with_meta`` поля ``candidate_limit``, ``min_score``,
+    ``char_budget``, ``semantic_rerank`` берутся из объекта; одноимённые
+    внешние аргументы игнорируются. Отдельный ``limit`` остаётся внешним
+    (число записей в результате). Поле ``return_meta`` не определяет
+    форму ответа: её задаёт публичный вызов (``select_entries`` с
+    ``return_meta=...`` или ``select_entries_with_meta``); внутри
+    ``params`` заменяется через ``dataclasses.replace``.
+
+    При ``params=None`` параметры собираются по ``category``.
     """
 
     require_text_match: bool = False
@@ -911,6 +921,17 @@ def _resolve_selection_inputs(
     return_meta: bool,
 ) -> _SelectionInputs:
     """Готовит params, источник записей и нормализованные входы для select_*.
+
+    Если ``params`` передан — его поля ``candidate_limit``, ``min_score``,
+    ``char_budget``, ``semantic_rerank`` используются как есть; внешние
+    одноимённые аргументы игнорируются. ``return_meta`` в ``params``
+    заменяется на переданный в вызов через ``dataclasses.replace`` —
+    форма ответа определяется публичным вызовом, а не полем объекта.
+    Отдельный ``limit`` остаётся внешним.
+
+    Если ``params=None`` — ``SelectionParams`` собирается по ``category``
+    (scorer, fallback_policy, min_score, char_budget, semantic_rerank,
+    candidate_limit, return_meta из аргументов вызова).
 
     Возвращает кортеж (params, entries_source, normalized_text, effective_tags,
     early_return). Если early_return не None — это (score, -idx) для
