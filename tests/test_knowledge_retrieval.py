@@ -1068,12 +1068,20 @@ def test_structural_selection_ignores_literal_text_and_never_calls_semantic(monk
     monkeypatch.setattr("src.knowledge_retrieval._semantic_rerank", fake)
 
     r1 = select_entries_with_meta(
-        kb_or_entries=entries, text="Композиция B", tags=["blog"],
-        category="structural", limit=2, semantic_rerank=True,
+        kb_or_entries=entries,
+        text="Композиция B",
+        tags=["blog"],
+        category="structural",
+        limit=2,
+        semantic_rerank=True,
     )
     r2 = select_entries_with_meta(
-        kb_or_entries=entries, text="совсем другой текст", tags=["blog"],
-        category="structural", limit=2, semantic_rerank=True,
+        kb_or_entries=entries,
+        text="совсем другой текст",
+        tags=["blog"],
+        category="structural",
+        limit=2,
+        semantic_rerank=True,
     )
     assert calls == []
     assert [e["id"] for e in r1.entries] == ["a", "b"]
@@ -1093,8 +1101,12 @@ def test_budget_skips_too_long_first_entry_and_takes_short_next_same_stage():
     assert [e["id"] for e in no_budget.entries] == ["big"]
 
     with_budget = select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        limit=1, char_budget=50,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        limit=1,
+        char_budget=50,
     )
     assert [e["id"] for e in with_budget.entries] == ["small"]
     assert with_budget.stage == FallbackStage.STRONG
@@ -1106,20 +1118,31 @@ def test_all_strong_entries_too_long_returns_empty_strong_with_dropped_count():
         name="Сильная", description="д" * 200, when_to_use=["x"], tags=["blog"], entry_id="strong"
     )
     neutral = make_structural_entry(
-        name="Нейтральный", description="кратко", when_to_use=["x"],
-        tags=["neutral", "editing"], entry_id="neutral",
+        name="Нейтральный",
+        description="кратко",
+        when_to_use=["x"],
+        tags=["neutral", "editing"],
+        entry_id="neutral",
     )
     res = select_entries_with_meta(
-        kb_or_entries=[strong, neutral], text="", tags=["blog"],
-        category="structural", limit=1, char_budget=100,
+        kb_or_entries=[strong, neutral],
+        text="",
+        tags=["blog"],
+        category="structural",
+        limit=1,
+        char_budget=100,
     )
     assert res.entries == []
     assert res.stage == FallbackStage.STRONG
     assert res.dropped_count == 1
 
     control = select_entries_with_meta(
-        kb_or_entries=[neutral], text="", tags=["blog"],
-        category="structural", limit=1, char_budget=100,
+        kb_or_entries=[neutral],
+        text="",
+        tags=["blog"],
+        category="structural",
+        limit=1,
+        char_budget=100,
     )
     assert [e["id"] for e in control.entries] == ["neutral"]
 
@@ -1161,9 +1184,7 @@ def test_select_entries_with_meta_matches_legacy_paths_for_all_categories(catego
     legacy_meta = select_entries(
         kb_or_entries=kb, text=text, tags=tags, category=category, return_meta=True
     )
-    new_meta = select_entries_with_meta(
-        kb_or_entries=kb, text=text, tags=tags, category=category
-    )
+    new_meta = select_entries_with_meta(kb_or_entries=kb, text=text, tags=tags, category=category)
     legacy_list = select_entries(
         kb_or_entries=kb, text=text, tags=tags, category=category, return_meta=False
     )
@@ -1194,12 +1215,21 @@ def test_truncation_matches_between_paths():
     small = make_rule_entry(wrong="в", correct="г", rule="", tags=["grammar"], entry_id="small")
     kb = SimpleNamespace(grammar_errors=[big, small])
     legacy_meta = select_entries(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        limit=1, char_budget=50, return_meta=True,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        limit=1,
+        char_budget=50,
+        return_meta=True,
     )
     new_meta = select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        limit=1, char_budget=50,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        limit=1,
+        char_budget=50,
     )
     assert legacy_meta == new_meta
     assert new_meta.dropped_count == 1
@@ -1223,8 +1253,12 @@ def test_semantic_rerank_double_called_once_with_service_and_text(monkeypatch):
     )
     sentinel = object()
     res = select_entries_with_meta(
-        kb_or_entries=kb, text="ихний", tags=["grammar"], category="grammar",
-        semantic_rerank=True, semantic_index_service=sentinel,
+        kb_or_entries=kb,
+        text="ихний",
+        tags=["grammar"],
+        category="grammar",
+        semantic_rerank=True,
+        semantic_index_service=sentinel,
     )
     assert len(calls) == 1
     entries_arg, text_arg, weight, service = calls[0]
@@ -1244,8 +1278,12 @@ def test_params_char_budget_wins_over_external():
     )
     params = SelectionParams(scorer=score_rule_entry, min_score=1, char_budget=1000)
     res = select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, char_budget=8,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        char_budget=8,
     )
     assert [e["id"] for e in res.entries] == ["e1", "e2"]
     assert res.dropped_count == 0
@@ -1259,8 +1297,12 @@ def test_params_candidate_limit_wins_over_external():
     kb = SimpleNamespace(grammar_errors=entries)
     params = SelectionParams(scorer=score_rule_entry, min_score=1, candidate_limit=1)
     res = select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, candidate_limit=10,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        candidate_limit=10,
     )
     assert [e["id"] for e in res.entries] == ["e0"]
 
@@ -1274,8 +1316,12 @@ def test_params_min_score_wins_over_external():
     )
     params = SelectionParams(scorer=score_rule_entry, min_score=10**9)
     res = select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, min_score=1,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        min_score=1,
     )
     assert res.stage == FallbackStage.TAG_ONLY
     assert len(res.entries) == 2
@@ -1296,8 +1342,12 @@ def test_params_semantic_rerank_wins_over_external(monkeypatch):
     )
     params = SelectionParams(scorer=score_rule_entry, min_score=1, semantic_rerank=True)
     select_entries_with_meta(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, semantic_rerank=False,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        semantic_rerank=False,
     )
     assert len(calls) == 1
     assert calls[0] == pytest.approx(0.35)
@@ -1311,8 +1361,13 @@ def test_external_limit_shape_and_params_immutable():
     kb = SimpleNamespace(grammar_errors=entries)
     params = SelectionParams(scorer=score_rule_entry, min_score=1)
     res_list = select_entries(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, limit=1, return_meta=False,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        limit=1,
+        return_meta=False,
     )
     assert isinstance(res_list, list)
     assert len(res_list) == 1
@@ -1320,15 +1375,24 @@ def test_external_limit_shape_and_params_immutable():
 
     params_true = SelectionParams(scorer=score_rule_entry, min_score=1, return_meta=True)
     res_list2 = select_entries(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params_true, limit=2, return_meta=False,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params_true,
+        limit=2,
+        return_meta=False,
     )
     assert isinstance(res_list2, list)
     assert len(res_list2) == 2
     assert params_true.return_meta is True
 
     res_meta = select_entries(
-        kb_or_entries=kb, text="zzz", tags=["grammar"], category="grammar",
-        params=params, return_meta=True,
+        kb_or_entries=kb,
+        text="zzz",
+        tags=["grammar"],
+        category="grammar",
+        params=params,
+        return_meta=True,
     )
     assert isinstance(res_meta, RetrievalResult)
