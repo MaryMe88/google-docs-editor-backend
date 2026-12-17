@@ -23,14 +23,8 @@ permissions:
 
 # Временно принятые риски (issue #35, пересмотр не позднее 2027-04-10).
 #
-# Все 33 уникальных advisory ниже — две группы:
-#  (A) 30 advisory CVE-2026-144xxx в filelock (декабрь 2026).
-#      Все требуют локального недоверенного пользователя с доступом
-#      к общей lock-директории (shared lock dir, group-writable,
-#      /tmp, drive-root). В production-конфигурации (один аккаунт,
-#      без shared FS с недоверенными пользователями, filelock только
-#      через huggingface_hub/transformers) эти векторы недостижимы.
-#  (B) 3 advisory в setuptools: PYSEC-2025-49, PYSEC-2026-3447,
+# Все 3 уникальных advisory ниже — одна группа:
+#  (A) 3 advisory в setuptools: PYSEC-2025-49, PYSEC-2026-3447,
 #      GHSA-xmj3-9gf7-h52w. Build-time only, pulled by torch;
 #      upgrade блокирован зависимостью torch (`setuptools<82`).
 #
@@ -38,6 +32,10 @@ permissions:
 # advisory (PYSEC-2025-217, -2026-2288, -2289, -2290, -3929, -4174)
 # закрыты. Соответствующие --ignore-vuln удалены из обоих job'ов.
 # См. docs/security/2026-10-transformers-audit.md (историческая запись).
+#
+# 2026-12-17: filelock обновлён 4.2.1 → 4.3.0. 30 advisory
+# CVE-2026-144xxx закрыты. Соответствующие --ignore-vuln удалены
+# из обоих job'ов.
 #
 # Запрещено использовать глобальный `--ignore-all`. Каждое исключение
 # должно содержать advisory, причину, issue, дату пересмотра.
@@ -74,37 +72,7 @@ jobs:
             --output=audit-runtime.json \
             --ignore-vuln PYSEC-2025-49 \
             --ignore-vuln PYSEC-2026-3447 \
-            --ignore-vuln GHSA-xmj3-9gf7-h52w \
-            --ignore-vuln CVE-2026-144333 \
-            --ignore-vuln CVE-2026-144334 \
-            --ignore-vuln CVE-2026-144335 \
-            --ignore-vuln CVE-2026-144336 \
-            --ignore-vuln CVE-2026-144338 \
-            --ignore-vuln CVE-2026-144339 \
-            --ignore-vuln CVE-2026-144340 \
-            --ignore-vuln CVE-2026-144342 \
-            --ignore-vuln CVE-2026-144349 \
-            --ignore-vuln CVE-2026-144350 \
-            --ignore-vuln CVE-2026-144351 \
-            --ignore-vuln CVE-2026-144352 \
-            --ignore-vuln CVE-2026-144353 \
-            --ignore-vuln CVE-2026-144381 \
-            --ignore-vuln CVE-2026-144382 \
-            --ignore-vuln CVE-2026-144383 \
-            --ignore-vuln CVE-2026-144384 \
-            --ignore-vuln CVE-2026-144385 \
-            --ignore-vuln CVE-2026-144386 \
-            --ignore-vuln CVE-2026-144387 \
-            --ignore-vuln CVE-2026-144388 \
-            --ignore-vuln CVE-2026-144389 \
-            --ignore-vuln CVE-2026-144391 \
-            --ignore-vuln CVE-2026-144392 \
-            --ignore-vuln CVE-2026-144393 \
-            --ignore-vuln CVE-2026-144394 \
-            --ignore-vuln CVE-2026-144395 \
-            --ignore-vuln CVE-2026-144403 \
-            --ignore-vuln CVE-2026-144404 \
-            --ignore-vuln CVE-2026-144405
+            --ignore-vuln GHSA-xmj3-9gf7-h52w
 
       - name: Upload runtime audit report
         if: always()
@@ -141,37 +109,7 @@ jobs:
             --output=audit-dev.json \
             --ignore-vuln PYSEC-2025-49 \
             --ignore-vuln PYSEC-2026-3447 \
-            --ignore-vuln GHSA-xmj3-9gf7-h52w \
-            --ignore-vuln CVE-2026-144333 \
-            --ignore-vuln CVE-2026-144334 \
-            --ignore-vuln CVE-2026-144335 \
-            --ignore-vuln CVE-2026-144336 \
-            --ignore-vuln CVE-2026-144338 \
-            --ignore-vuln CVE-2026-144339 \
-            --ignore-vuln CVE-2026-144340 \
-            --ignore-vuln CVE-2026-144342 \
-            --ignore-vuln CVE-2026-144349 \
-            --ignore-vuln CVE-2026-144350 \
-            --ignore-vuln CVE-2026-144351 \
-            --ignore-vuln CVE-2026-144352 \
-            --ignore-vuln CVE-2026-144353 \
-            --ignore-vuln CVE-2026-144381 \
-            --ignore-vuln CVE-2026-144382 \
-            --ignore-vuln CVE-2026-144383 \
-            --ignore-vuln CVE-2026-144384 \
-            --ignore-vuln CVE-2026-144385 \
-            --ignore-vuln CVE-2026-144386 \
-            --ignore-vuln CVE-2026-144387 \
-            --ignore-vuln CVE-2026-144388 \
-            --ignore-vuln CVE-2026-144389 \
-            --ignore-vuln CVE-2026-144391 \
-            --ignore-vuln CVE-2026-144392 \
-            --ignore-vuln CVE-2026-144393 \
-            --ignore-vuln CVE-2026-144394 \
-            --ignore-vuln CVE-2026-144395 \
-            --ignore-vuln CVE-2026-144403 \
-            --ignore-vuln CVE-2026-144404 \
-            --ignore-vuln CVE-2026-144405
+            --ignore-vuln GHSA-xmj3-9gf7-h52w
 
       - name: Upload dev audit report
         if: always()

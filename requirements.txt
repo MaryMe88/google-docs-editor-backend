@@ -14,7 +14,7 @@ slowapi==0.1.9
 # Пин согласован как dependency-решение карты №2 (вход в итерацию 5).
 Deprecated<3.0.0
 torch==2.12.1+cpu
-filelock==4.2.1
+filelock==4.3.0
 sentence-transformers==5.6.1
 transformers==5.26.0
 numpy==2.1.3
