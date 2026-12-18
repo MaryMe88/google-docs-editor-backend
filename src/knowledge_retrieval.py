@@ -519,7 +519,10 @@ def _semantic_rerank(
 
     n = len(entries)
     top_k = min(n * top_k_factor, 200)
-    semantic_results = index.search(query.strip(), top_k=top_k)
+    try:
+        semantic_results = index.search(query.strip(), top_k=top_k)
+    except ImportError:
+        return entries
     sem_score_map: dict[int, float] = {id(entry): score for entry, score in semantic_results}
 
     def keyword_rank_score(pos: int) -> float:
