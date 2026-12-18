@@ -1,7 +1,8 @@
 """Wiring-тесты для итерации 16.3.3 карты №3.
 
 Проверяют, что явный SemanticIndexService доходит от HTTP-слоя до
-_semantic_rerank, а без явной передачи используется _default_service.
+_semantic_rerank. Без явной передачи (service=None) rerank не
+выполняется: fallback на _default_service убран.
 """
 
 from __future__ import annotations

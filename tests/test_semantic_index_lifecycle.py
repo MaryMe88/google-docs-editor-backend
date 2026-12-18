@@ -1,8 +1,8 @@
 """Lifecycle-тесты для привязки SemanticIndexService к app.state.
 
-Итерация 16.3.2 карты №3. Проверяют, что lifespan привязывает
-default-сервис к app.state.semantic_index и сохраняет ленивое
-построение индекса.
+Итерация 16.3.2 карты №3. Проверяют, что lifespan создаёт per-app
+SemanticIndexService в app.state.semantic_index (не глобальный
+default-сервис) и сохраняет ленивое построение индекса.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def _setup_env(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_lifespan_exposes_semantic_index_on_app_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """app.state.semantic_index — тот же экземпляр, что и default-сервис."""
+    """app.state.semantic_index — per-app сервис, не глобальный default."""
     _setup_env(monkeypatch)
     app_test = FastAPI()
     fake_entries = [{"id": "1", "name": "grammar"}]
