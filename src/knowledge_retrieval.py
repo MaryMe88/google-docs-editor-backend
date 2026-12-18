@@ -495,6 +495,27 @@ def _ensure_return_type(
     return result
 
 
+def _entry_semantic_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """Стабильный ключ для сопоставления результатов semantic search с entries.
+
+    SemanticIndex.search возвращает записи из своего _loaded_kb, а retrieval —
+    из get_knowledge_base (срез по тегам). Это разные dict-объекты, поэтому
+    идентичность объекта в памяти не совпадает. Ключ: id-поле, если есть;
+    иначе — композитный ключ из текстовых полей.
+    """
+    entry_id = entry.get("id")
+    if entry_id is not None:
+        return ("id", entry_id)
+    return (
+        "content",
+        entry.get("wrong", ""),
+        entry.get("correct", ""),
+        entry.get("rule", ""),
+        entry.get("name", ""),
+        entry.get("description", ""),
+    )
+
+
 def _semantic_rerank(
     entries: list[dict[str, Any]],
     query: str,
@@ -523,7 +544,9 @@ def _semantic_rerank(
         semantic_results = index.search(query.strip(), top_k=top_k)
     except ImportError:
         return entries
-    sem_score_map: dict[int, float] = {id(entry): score for entry, score in semantic_results}
+    sem_score_map: dict[tuple[Any, ...], float] = {
+        _entry_semantic_key(entry): score for entry, score in semantic_results
+    }
 
     def keyword_rank_score(pos: int) -> float:
         return 1.0 - (pos / n) if n > 1 else 1.0
@@ -531,7 +554,7 @@ def _semantic_rerank(
     combined: list[tuple[float, int, dict[str, Any]]] = []
     for pos, entry in enumerate(entries):
         kw_score = keyword_rank_score(pos)
-        sem_score = sem_score_map.get(id(entry), 0.0)
+        sem_score = sem_score_map.get(_entry_semantic_key(entry), 0.0)
         total = kw_score * (1.0 - semantic_weight) + sem_score * semantic_weight
         combined.append((total, pos, entry))
     combined.sort(key=lambda x: (x[0], -x[1]), reverse=True)
