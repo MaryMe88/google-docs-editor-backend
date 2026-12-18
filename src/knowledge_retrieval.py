@@ -823,7 +823,7 @@ def select_entries(
     min_score: int = 1,
     char_budget: int | None = None,
     *,
-    return_meta: Literal[True] = True,
+    return_meta: Literal[True],
     semantic_rerank: bool = False,
     semantic_index_service: SemanticIndexService | None = None,
 ) -> RetrievalResult: ...
@@ -841,10 +841,28 @@ def select_entries(
     min_score: int = 1,
     char_budget: int | None = None,
     *,
-    return_meta: bool = False,
+    return_meta: Literal[False] = False,
     semantic_rerank: bool = False,
     semantic_index_service: SemanticIndexService | None = None,
 ) -> list[dict[str, Any]]: ...
+
+
+@overload
+def select_entries(
+    kb_or_entries: Any,
+    text: str,
+    tags: Iterable[str],
+    category: Literal["grammar", "style", "logic", "structural"],
+    params: SelectionParams | None = None,
+    limit: int = 10,
+    candidate_limit: int | None = None,
+    min_score: int = 1,
+    char_budget: int | None = None,
+    *,
+    return_meta: bool,
+    semantic_rerank: bool = False,
+    semantic_index_service: SemanticIndexService | None = None,
+) -> list[dict[str, Any]] | RetrievalResult: ...
 
 
 def select_entries(
