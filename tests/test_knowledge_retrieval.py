@@ -1235,7 +1235,8 @@ def test_truncation_matches_between_paths():
     assert new_meta.dropped_count == 1
 
 
-def test_semantic_rerank_double_called_once_with_service_and_text(monkeypatch):
+@pytest.mark.parametrize("form", ["list", "meta", "with_meta"])
+def test_semantic_rerank_double_called_once_with_service_and_text(form, monkeypatch):
     calls = []
 
     def fake(entries, text, *, semantic_weight, service):
@@ -1252,21 +1253,51 @@ def test_semantic_rerank_double_called_once_with_service_and_text(monkeypatch):
         ]
     )
     sentinel = object()
-    res = select_entries_with_meta(
-        kb_or_entries=kb,
-        text="ихний",
-        tags=["grammar"],
-        category="grammar",
-        semantic_rerank=True,
-        semantic_index_service=sentinel,
-    )
+
+    if form == "list":
+        res = select_entries(
+            kb_or_entries=kb,
+            text="ихний",
+            tags=["grammar"],
+            category="grammar",
+            return_meta=False,
+            semantic_rerank=True,
+            semantic_index_service=sentinel,
+        )
+        result_entries = res
+    elif form == "meta":
+        res = select_entries(
+            kb_or_entries=kb,
+            text="ихний",
+            tags=["grammar"],
+            category="grammar",
+            return_meta=True,
+            semantic_rerank=True,
+            semantic_index_service=sentinel,
+        )
+        result_entries = res.entries
+    else:
+        res = select_entries_with_meta(
+            kb_or_entries=kb,
+            text="ихний",
+            tags=["grammar"],
+            category="grammar",
+            semantic_rerank=True,
+            semantic_index_service=sentinel,
+        )
+        result_entries = res.entries
+
     assert len(calls) == 1
     entries_arg, text_arg, weight, service = calls[0]
     assert text_arg == "ихний"
     assert weight == pytest.approx(0.35)
     assert service is sentinel
-    assert [e["id"] for e in res.entries] == ["e2", "e1"]
-    assert res.stage == FallbackStage.STRONG
+    assert [e["id"] for e in result_entries] == ["e2", "e1"]
+    if form == "list":
+        assert isinstance(res, list)
+    else:
+        assert res.stage == FallbackStage.STRONG
+        assert res.dropped_count == 0
 
 
 def test_params_char_budget_wins_over_external():
