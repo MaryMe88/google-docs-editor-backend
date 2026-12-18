@@ -256,3 +256,32 @@ def test_semantic_rerank_search_import_error_preserves_metadata_via_public_path(
     assert [e["id"] for e in result.entries] == ["e1", "e2"]
     assert result.stage == FallbackStage.STRONG
     assert result.dropped_count == 0
+
+
+def test_semantic_rerank_matches_entries_by_stable_key_when_objects_differ() -> None:
+    """Регрессия D2: id(entry) не совпадает между index.entries и retrieval.
+
+    SemanticIndex.search возвращает записи из своего _loaded_kb; retrieval
+    работает с другим объектом (get_knowledge_base). Раньше sem_score_map
+    по id(entry) давал 0 для всех -> rerank не переставлял. Сейчас ключ
+    стабильный (id-поле / контент), и порядок действительно меняется.
+    """
+    from unittest.mock import MagicMock
+
+    entries = [
+        {"id": "a1", "name": "МаркерA1", "rule": "правило A1", "tags": ["grammar"]},
+        {"id": "a2", "name": "МаркерA2", "rule": "правило A2", "tags": ["grammar"]},
+    ]
+
+    fake_index = MagicMock()
+    fake_index.is_ready.return_value = True
+    fake_index.search.return_value = [
+        (dict(entries[1]), 1.0),
+        (dict(entries[0]), 0.0),
+    ]
+
+    fake_service = MagicMock()
+    fake_service.ensure.return_value = fake_index
+
+    result = _semantic_rerank(entries, "some query", semantic_weight=0.35, service=fake_service)
+    assert [e["id"] for e in result] == ["a2", "a1"]
