@@ -139,3 +139,47 @@ def test_false_positive_not_triggered() -> None:
     )
     assert resp.status_code == 200, resp.text
     assert mock_call.await_count == 1  # ни одного retry
+
+
+# ---------------------------------------------------------------------------
+# И5: InvalidLLMOutputError — прикладная ошибка вне HTTP-модуля
+# ---------------------------------------------------------------------------
+
+
+def test_invalid_llm_output_error_same_class_via_both_imports() -> None:
+    """Старый (error_mapping) и новый (services.errors) импорт — один класс."""
+    from src.error_mapping import InvalidLLMOutputError as Old
+    from src.services.errors import InvalidLLMOutputError as New
+
+    assert Old is New
+    assert New.__module__ == "src.services.errors"
+
+
+def test_invalid_llm_output_error_reasons_and_message_preserved() -> None:
+    """reasons и текст сообщения не изменились при переносе."""
+    from src.services.errors import InvalidLLMOutputError
+
+    reasons = ["EMPTY_TEXT_BLOCK", "PLACEHOLDER_LEAK"]
+    err = InvalidLLMOutputError(reasons)
+    assert err.reasons == reasons
+    assert "Invalid LLM output" in str(err)
+
+
+def test_edit_service_uses_independent_error_class() -> None:
+    """edit_service импортирует класс из независимого модуля, не из error_mapping."""
+    from src.services import edit_service
+    from src.services.errors import InvalidLLMOutputError
+
+    assert edit_service.InvalidLLMOutputError is InvalidLLMOutputError
+
+
+def test_edit_service_source_does_not_import_error_mapping() -> None:
+    """В исходнике edit_service нет импорта из src.error_mapping."""
+    import ast
+    from pathlib import Path
+
+    src_path = Path(__file__).resolve().parent.parent / "src" / "services" / "edit_service.py"
+    tree = ast.parse(src_path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "src.error_mapping":
+            raise AssertionError(f"edit_service imports from src.error_mapping: {ast.dump(node)}")

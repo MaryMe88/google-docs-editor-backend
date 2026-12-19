@@ -225,9 +225,11 @@ def test_http_semantic_effect_changes_order_and_isolates_apps(
     with patch("src.prompt_builder.builder.load_knowledge_base", side_effect=fake_load_kb):
         with patch("src.main.PromptBuilder.startup_check", lambda self: None):
             with patch("src.semantic_index.SemanticIndex._get_model", return_value=encoder):
-                with patch("src.routers.edit._build_dry_run_response", side_effect=spy_build):
+                with patch(
+                    "src.services.edit_service._build_dry_run_response", side_effect=spy_build
+                ):
                     with patch(
-                        "src.routers.edit._generate_clean_edit",
+                        "src.services.edit_service._generate_clean_edit",
                         side_effect=AssertionError("LLM called in dry_run"),
                     ):
                         with patch.object(si._default_service, "ensure") as default_ensure:

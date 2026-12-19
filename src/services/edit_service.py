@@ -9,6 +9,7 @@ Helpers для /api/edit: логирование метаданных, разб�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -16,13 +17,16 @@ from typing import Any
 
 from src.config_types import AudienceProfile
 from src.contracts import EditRequest, EditResponse
-from src.error_mapping import InvalidLLMOutputError
 from src.llm_client import LLMResponse, call_with_fallback
 from src.output_guard import (
     find_placeholder_leaks,
     harden_prompt_against_placeholders,
     has_placeholder_leak,
 )
+from src.prompt_builder import BuildOptions, BuildRequest, PromptBuilder
+from src.semantic_index import SemanticIndexService
+from src.services.errors import InvalidLLMOutputError
+from src.shared_contracts import ALLOWED_PROVIDERS
 
 logger = logging.getLogger(__name__)
 
@@ -229,3 +233,61 @@ def _parse_text_and_report(raw: str) -> tuple[str, str | None]:
         logger.warning("Блок ТЕКСТ найден, но содержимое пусто.")
 
     return edited_text, (report or None)
+
+
+async def run_edit_scenario(
+    *,
+    body: EditRequest,
+    prompt_builder: PromptBuilder,
+    semantic_index_service: SemanticIndexService | None,
+) -> EditResponse:
+    """Выполняет сценарий редактирования: промпт -> LLM/dry-run -> ответ.
+
+    Не выполняет HTTP-маппинг исключений — это делает роутер.
+    """
+    audience = _build_audience_from_request(body)
+    build_request = BuildRequest(
+        text=body.text,
+        domain=body.domain,
+        intent=body.intent,
+        audience=audience,
+        overlays=body.overlays,
+        output_mode=body.output_mode,
+        options=BuildOptions(
+            include_knowledge=body.include_knowledge,
+            include_few_shot=body.include_few_shot,
+            include_retrieval_meta=True,
+            deep_semantic_search=body.deep_semantic_search,
+            semantic_index_service=semantic_index_service,
+        ),
+    )
+    build_result = await asyncio.to_thread(prompt_builder.build_prompt, build_request)
+    prompt = build_result.prompt
+    retrieval_meta = build_result.retrieval_meta or {}
+
+    if body.dry_run:
+        return _build_dry_run_response(body, prompt, retrieval_meta)
+
+    providers_to_try = [body.provider] + [
+        provider for provider in sorted(ALLOWED_PROVIDERS) if provider != body.provider
+    ]
+
+    llm_response, edited_text, report = await _generate_clean_edit(
+        prompt=prompt,
+        providers=providers_to_try,
+        body=body,
+    )
+
+    _log_edit_request_meta(body, retrieval_meta)
+    return EditResponse(
+        edited_text=edited_text,
+        report=report,
+        model=llm_response.model,
+        provider=llm_response.provider,
+        dry_run=False,
+        usage={"tokens_used": llm_response.tokens_used},
+        raw_response={
+            "finish_reason": llm_response.finish_reason,
+        },
+        retrieval_meta=(retrieval_meta if body.include_retrieval_meta else None),
+    )
