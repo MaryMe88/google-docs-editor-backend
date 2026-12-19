@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -79,6 +80,7 @@ class SemanticIndex:
         self.entries: list[SemanticEntry] = []
         self.embeddings: np.ndarray | None = None
         self._is_built = False
+        self._search_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Публичный API
@@ -159,11 +161,12 @@ class SemanticIndex:
         self._validate_embeddings()
 
         model = self._get_model()
-        raw_query_embedding = model.encode(
-            [query.strip()],
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
+        with self._search_lock:
+            raw_query_embedding = model.encode(
+                [query.strip()],
+                normalize_embeddings=True,
+                show_progress_bar=False,
+            )
         query_embedding = np.asarray(
             raw_query_embedding,
             dtype=np.float32,
@@ -415,6 +418,7 @@ class SemanticIndexService:
         """Инициализирует сервис с пустым состоянием."""
         self._index: SemanticIndex | None = None
         self._entries: list[dict[str, Any]] | None = None
+        self._lock = threading.Lock()
 
     def get(self) -> SemanticIndex | None:
         """Возвращает текущий индекс (без построения)."""
@@ -422,8 +426,9 @@ class SemanticIndexService:
 
     def set_entries(self, entries: list[dict[str, Any]]) -> None:
         """Сохраняет записи и инвалидирует ранее построенный индекс."""
-        self._index = None
-        self._entries = entries
+        with self._lock:
+            self._index = None
+            self._entries = entries
         logger.info(
             "SemanticIndex: сохранено %d записей для ленивой инициализации",
             len(entries),
@@ -435,27 +440,31 @@ class SemanticIndexService:
         Если готовый индекс построен на другой модели, он перестраивается
         под запрошенную model_name, чтобы не возвращать несовместимый индекс.
         """
-        index = self._index
-        if index is not None and index.is_ready() and index.model_name == model_name:
+        with self._lock:
+            index = self._index
+            if index is not None and index.is_ready() and index.model_name == model_name:
+                return index
+
+            entries = self._entries
+            if not entries:
+                logger.warning(
+                    "SemanticIndex is not initialized: no entries were stored for indexing"
+                )
+                return None
+
+            logger.info("SemanticIndex: lazy initialization on first request")
+            index = SemanticIndex(model_name=model_name)
+            index.build(entries)
+            if not index.is_ready():
+                return None
+            self._index = index
             return index
-
-        entries = self._entries
-        if not entries:
-            logger.warning("SemanticIndex is not initialized: no entries were stored for indexing")
-            return None
-
-        logger.info("SemanticIndex: lazy initialization on first request")
-        index = SemanticIndex(model_name=model_name)
-        index.build(entries)
-        if not index.is_ready():
-            return None
-        self._index = index
-        return index
 
     def reset(self) -> None:
         """Сбрасывает состояние сервиса (для тестов)."""
-        self._index = None
-        self._entries = None
+        with self._lock:
+            self._index = None
+            self._entries = None
 
     def has_entries(self) -> bool:
         """Возвращает True, если записи для ленивого построения сохранены."""
@@ -469,9 +478,10 @@ class SemanticIndexService:
         force_rebuild: bool = False,
     ) -> SemanticIndex:
         """Создаёт и строит индекс немедленно (eager)."""
-        index = SemanticIndex(model_name=model_name)
-        index.build(all_entries, force_rebuild=force_rebuild)
-        self._index = index
+        with self._lock:
+            index = SemanticIndex(model_name=model_name)
+            index.build(all_entries, force_rebuild=force_rebuild)
+            self._index = index
         logger.info(
             "SemanticIndex: глобальный индекс готов (%d записей)",
             len(all_entries),

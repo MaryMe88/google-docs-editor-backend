@@ -11,19 +11,7 @@ from __future__ import annotations
 from fastapi import HTTPException, status
 
 from src.llm_client import LLMError, LLMFallbackError
-
-
-class InvalidLLMOutputError(Exception):
-    """Ошибка: LLM вернула ответ, не прошедший output guard."""
-
-    def __init__(self, reasons: list[str]) -> None:
-        """Инициализирует ошибку.
-
-        Args:
-            reasons: Список причин отклонения ответа.
-        """
-        self.reasons = reasons
-        super().__init__(f"Invalid LLM output: {reasons}")
+from src.services.errors import InvalidLLMOutputError as InvalidLLMOutputError
 
 
 def _llm_error_to_http_exception(error: LLMError) -> HTTPException:

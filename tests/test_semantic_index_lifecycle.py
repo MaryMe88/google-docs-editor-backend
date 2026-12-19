@@ -8,6 +8,9 @@ default-сервис) и сохраняет ленивое построение 
 from __future__ import annotations
 
 import hashlib
+import json
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -15,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 
 from src.main import lifespan
+from src.prompt_builder import PromptBuilder
 from src.semantic_index import SemanticIndexService, get_default_semantic_index_service
 
 
@@ -303,3 +307,177 @@ async def test_lifespan_restart_does_not_inherit_state(
                             assert index_2 is not None
                             assert index_2 is not index_1
                             assert index_2.entries == entries_z
+
+
+def _write_synthetic_kb(kb_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """Создаёт минимальную синтетическую KB с manifest и grammar_errors."""
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "files": [
+            {
+                "file": "grammar_errors.json",
+                "stage": "grammar_safety",
+                "load_mode": "always",
+                "tags": [],
+                "intents": [],
+                "budget_weight": "medium",
+                "status": "active",
+                "priority": 1,
+                "block_name": "grammar_errors",
+                "block_type": "list",
+            }
+        ]
+    }
+    (kb_dir / "kb_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+    )
+    (kb_dir / "grammar_errors.json").write_text(
+        json.dumps(entries, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+@pytest.mark.asyncio
+async def test_real_loader_restart_switches_knowledge_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """P1 видит v1, новый lifespan P2 — v2; старый индекс P1 не меняется."""
+    _setup_env(monkeypatch)
+    kb_v1 = tmp_path / "kb_v1"
+    kb_v2 = tmp_path / "kb_v2"
+    entries_v1 = [
+        {"id": "a1", "name": "МаркерA1", "rule": "правило A1", "tags": ["grammar"]},
+        {"id": "a2", "name": "МаркерA2", "rule": "правило A2", "tags": ["grammar"]},
+    ]
+    entries_v2 = [
+        {"id": "a1", "name": "МаркерA1 новый", "rule": "правило A1 новое", "tags": ["grammar"]},
+        {"id": "a2", "name": "МаркерA2 новый", "rule": "правило A2 новое", "tags": ["grammar"]},
+    ]
+    _write_synthetic_kb(kb_v1, entries_v1)
+    _write_synthetic_kb(kb_v2, entries_v2)
+
+    holder = {"kb": kb_v1}
+    encoder = _FakeEncoder()
+
+    def fake_builder_factory(*args: Any, **kwargs: Any) -> PromptBuilder:
+        return PromptBuilder(config_path=Path("config"), kb_path=holder["kb"])
+
+    app1 = FastAPI()
+    app2 = FastAPI()
+
+    with patch("src.main.PromptBuilder", side_effect=fake_builder_factory):
+        with patch("src.main.run_startup_checks"):
+            with patch("src.main.load_scoring_weights"):
+                with patch(
+                    "src.semantic_index.SemanticIndex._get_model",
+                    return_value=encoder,
+                ):
+                    async with lifespan(app1):
+                        service1 = app1.state.semantic_index
+                        index1 = service1.ensure("cointegrated/rubert-tiny2")
+                        assert index1 is not None
+                        assert [e["id"] for e in index1.entries] == ["a1", "a2"]
+                        assert app1.state.prompt_builder._loaded_kb.grammar_errors == entries_v1
+
+                    holder["kb"] = kb_v2
+
+                    async with lifespan(app2):
+                        service2 = app2.state.semantic_index
+                        index2 = service2.ensure("cointegrated/rubert-tiny2")
+                        assert index2 is not None
+                        assert index2 is not index1
+                        assert [e["id"] for e in index2.entries] == ["a1", "a2"]
+                        assert index2.entries[0]["name"] == "МаркерA1 новый"
+                        assert app2.state.prompt_builder._loaded_kb.grammar_errors == entries_v2
+                        assert service1.ensure("cointegrated/rubert-tiny2") is index1
+                        assert index1.entries[0]["name"] == "МаркерA1"
+                        assert any(
+                            "МаркерA1 новый" in text
+                            for call in encoder.encode_calls
+                            for text in call
+                        )
+
+
+@pytest.mark.asyncio
+async def test_real_loader_same_count_reordered_entries_changes_index_order(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Перестановка записей при том же count меняет fingerprint и порядок индекса."""
+    _setup_env(monkeypatch)
+    kb_v1 = tmp_path / "kb_v1"
+    kb_v2 = tmp_path / "kb_v2"
+    entries_v1 = [
+        {"id": "a1", "name": "МаркерA1", "rule": "правило A1", "tags": ["grammar"]},
+        {"id": "a2", "name": "МаркерA2", "rule": "правило A2", "tags": ["grammar"]},
+    ]
+    entries_v2 = [entries_v1[1], entries_v1[0]]
+    _write_synthetic_kb(kb_v1, entries_v1)
+    _write_synthetic_kb(kb_v2, entries_v2)
+
+    holder = {"kb": kb_v1}
+    encoder = _FakeEncoder()
+
+    def fake_builder_factory(*args: Any, **kwargs: Any) -> PromptBuilder:
+        return PromptBuilder(config_path=Path("config"), kb_path=holder["kb"])
+
+    app1 = FastAPI()
+    app2 = FastAPI()
+
+    with patch("src.main.PromptBuilder", side_effect=fake_builder_factory):
+        with patch("src.main.run_startup_checks"):
+            with patch("src.main.load_scoring_weights"):
+                with patch(
+                    "src.semantic_index.SemanticIndex._get_model",
+                    return_value=encoder,
+                ):
+                    async with lifespan(app1):
+                        service1 = app1.state.semantic_index
+                        index1 = service1.ensure("cointegrated/rubert-tiny2")
+                        assert index1 is not None
+                        assert [e["id"] for e in index1.entries] == ["a1", "a2"]
+
+                    holder["kb"] = kb_v2
+
+                    async with lifespan(app2):
+                        service2 = app2.state.semantic_index
+                        index2 = service2.ensure("cointegrated/rubert-tiny2")
+                        assert index2 is not None
+                        assert index2 is not index1
+                        assert [e["id"] for e in index2.entries] == ["a2", "a1"]
+
+
+@pytest.mark.asyncio
+async def test_real_loader_ordinary_slice_matches_semantic_entries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Обычный срез KB и семантические entries нового lifespan — одна версия."""
+    _setup_env(monkeypatch)
+    kb = tmp_path / "kb"
+    entries = [
+        {"id": "a1", "name": "МаркерA1", "rule": "правило A1", "tags": ["grammar"]},
+        {"id": "a2", "name": "МаркерA2", "rule": "правило A2", "tags": ["grammar"]},
+    ]
+    _write_synthetic_kb(kb, entries)
+    holder = {"kb": kb}
+
+    def fake_builder_factory(*args: Any, **kwargs: Any) -> PromptBuilder:
+        return PromptBuilder(config_path=Path("config"), kb_path=holder["kb"])
+
+    app = FastAPI()
+    with patch("src.main.PromptBuilder", side_effect=fake_builder_factory):
+        with patch("src.main.run_startup_checks"):
+            with patch("src.main.load_scoring_weights"):
+                with patch(
+                    "src.semantic_index.SemanticIndex._get_model",
+                    return_value=_FakeEncoder(),
+                ):
+                    async with lifespan(app):
+                        from src.main import _collect_semantic_entries
+
+                        pb = app.state.prompt_builder
+                        kb_slice = pb.get_knowledge_base({"grammar"}, None)
+                        semantic_entries = _collect_semantic_entries(app)
+                        assert [e["id"] for e in kb_slice.grammar_errors] == ["a1", "a2"]
+                        assert [e["id"] for e in semantic_entries] == ["a1", "a2"]

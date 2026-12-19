@@ -34,15 +34,9 @@ from src.error_mapping import (
     _llm_error_to_http_exception,
 )
 from src.llm_client import LLMError, LLMFallbackError
-from src.prompt_builder import BuildOptions, BuildRequest, PromptBuilder
+from src.prompt_builder import PromptBuilder
 from src.rate_limit import RATE_LIMIT, limiter
-from src.services.edit_service import (
-    _build_audience_from_request,
-    _build_dry_run_response,
-    _generate_clean_edit,
-    _log_edit_request_meta,
-)
-from src.shared_contracts import ALLOWED_PROVIDERS
+from src.services.edit_service import run_edit_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -83,55 +77,12 @@ async def edit_text(
             и непредвиденных ошибках.
     """
     try:
-        audience = _build_audience_from_request(body)
         prompt_builder = get_prompt_builder(request)
         semantic_index_service = getattr(request.app.state, "semantic_index", None)
-
-        build_result = prompt_builder.build_prompt(
-            BuildRequest(
-                text=body.text,
-                domain=body.domain,
-                intent=body.intent,
-                audience=audience,
-                overlays=body.overlays,
-                output_mode=body.output_mode,
-                options=BuildOptions(
-                    include_knowledge=body.include_knowledge,
-                    include_few_shot=body.include_few_shot,
-                    include_retrieval_meta=True,
-                    deep_semantic_search=body.deep_semantic_search,
-                    semantic_index_service=semantic_index_service,
-                ),
-            )
-        )
-        prompt = build_result.prompt
-        retrieval_meta = build_result.retrieval_meta or {}
-
-        if body.dry_run:
-            return _build_dry_run_response(body, prompt, retrieval_meta)
-
-        providers_to_try = [body.provider] + [
-            provider for provider in sorted(ALLOWED_PROVIDERS) if provider != body.provider
-        ]
-
-        llm_response, edited_text, report = await _generate_clean_edit(
-            prompt=prompt,
-            providers=providers_to_try,
+        return await run_edit_scenario(
             body=body,
-        )
-
-        _log_edit_request_meta(body, retrieval_meta)
-        return EditResponse(
-            edited_text=edited_text,
-            report=report,
-            model=llm_response.model,
-            provider=llm_response.provider,
-            dry_run=False,
-            usage={"tokens_used": llm_response.tokens_used},
-            raw_response={
-                "finish_reason": llm_response.finish_reason,
-            },
-            retrieval_meta=(retrieval_meta if body.include_retrieval_meta else None),
+            prompt_builder=prompt_builder,
+            semantic_index_service=semantic_index_service,
         )
 
     except InvalidLLMOutputError as error:
