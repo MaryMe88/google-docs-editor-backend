@@ -737,3 +737,71 @@ def test_ensure_rebuilds_when_model_name_changes(
             "ensure() должен перестроить индекс под запрошенную модель; "
             f"сейчас model_name={idx_b.model_name}"
         )
+
+
+def test_search_loads_model_once_concurrently(monkeypatch) -> None:
+    """Два одновременных поиска по индексу с кэшем embeddings создают модель один раз."""
+    import threading
+    import time
+
+    import sentence_transformers
+
+    calls: list[int] = []
+    calls_lock = threading.Lock()
+    first_started = threading.Event()
+    release = threading.Event()
+
+    class CountingSentenceTransformer:
+        def __init__(self, *args, **kwargs) -> None:
+            with calls_lock:
+                calls.append(1)
+            first_started.set()
+            release.wait(timeout=5.0)
+
+        def encode(self, texts, **kwargs):
+            if isinstance(texts, str):
+                texts = [texts]
+            return np.zeros((len(texts), 384), dtype=np.float32)
+
+    monkeypatch.setattr(
+        sentence_transformers,
+        "SentenceTransformer",
+        CountingSentenceTransformer,
+    )
+
+    index = SemanticIndex()
+    index.entries = ["entry_a", "entry_b"]
+    index.embeddings = np.zeros((2, 384), dtype=np.float32)
+    index._is_built = True
+    assert index._model is None
+
+    barrier = threading.Barrier(2)
+    results: list[list[tuple[object, float]]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            results.append(index.search("query", top_k=2))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+
+    try:
+        assert first_started.wait(timeout=5.0), "Конструктор модели не был вызван"
+        time.sleep(0.2)
+    finally:
+        release.set()
+
+    for thread in threads:
+        thread.join(timeout=5.0)
+        assert not thread.is_alive(), "Поток поиска не завершился"
+
+    assert not errors, f"Ошибки в потоках: {errors!r}"
+    assert len(calls) == 1, f"Модель создана {len(calls)} раз(а), ожидался 1"
+    assert len(results) == 2
+    assert results[0] == results[1]
+    assert len(results[0]) == 2
