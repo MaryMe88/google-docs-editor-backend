@@ -160,8 +160,8 @@ class SemanticIndex:
 
         self._validate_embeddings()
 
-        model = self._get_model()
         with self._search_lock:
+            model = self._get_model()
             raw_query_embedding = model.encode(
                 [query.strip()],
                 normalize_embeddings=True,

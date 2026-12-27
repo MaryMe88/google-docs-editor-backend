@@ -244,6 +244,12 @@ async def run_edit_scenario(
     """Выполняет сценарий редактирования: промпт -> LLM/dry-run -> ответ.
 
     Не выполняет HTTP-маппинг исключений — это делает роутер.
+
+    Отмена задачи, ожидающей сборку промпта, не прерывает уже
+    выполняющийся `build_prompt` в рабочем потоке: сборка дорабатывает
+    в фоне, но `_generate_clean_edit` и платный LLM-вызов не выполняются.
+    Блокировки `SemanticIndexService._lock` и `SemanticIndex._search_lock`
+    при этом освобождаются штатно.
     """
     audience = _build_audience_from_request(body)
     build_request = BuildRequest(

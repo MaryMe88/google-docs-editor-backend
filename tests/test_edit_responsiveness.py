@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -37,8 +38,17 @@ async def test_edit_does_not_block_event_loop(
     monkeypatch.setenv("PYTEST_RUNNING", "true")
     monkeypatch.delenv("API_SECRET_KEY", raising=False)
 
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    build_times: dict[str, float] = {}
+
     def slow_build(_request):
-        time.sleep(0.5)
+        build_times["started"] = time.monotonic()
+        started.set()
+        release.wait(timeout=1.0)
+        build_times["finished"] = time.monotonic()
+        finished.set()
         return BuildResult(prompt="stub", retrieval_meta={})
 
     with patch("src.main.PromptBuilder") as mock_pb_cls:
@@ -68,20 +78,52 @@ async def test_edit_does_not_block_event_loop(
                                     await asyncio.sleep(0.01)
 
                             hb_task = asyncio.create_task(heartbeat())
-                            await asyncio.sleep(0.05)
-                            r = await client.post(
-                                "/api/edit",
-                                json={
-                                    "text": "hello world",
-                                    "domain": "blog",
-                                    "dry_run": True,
-                                    "provider": "openrouter",
-                                },
+                            post_task = asyncio.create_task(
+                                client.post(
+                                    "/api/edit",
+                                    json={
+                                        "text": "hello world",
+                                        "domain": "blog",
+                                        "dry_run": True,
+                                        "provider": "openrouter",
+                                    },
+                                )
                             )
-                            stop[0] = True
-                            await hb_task
+                            r = None
+                            try:
+                                deadline = time.monotonic() + 5.0
+                                while not started.is_set():
+                                    await asyncio.sleep(0.01)
+                                    assert time.monotonic() < deadline, "build_prompt не начался"
 
+                                await asyncio.sleep(0.2)
+
+                                release.set()
+                                r = await asyncio.wait_for(post_task, timeout=10.0)
+                            finally:
+                                release.set()
+                                stop[0] = True
+                                await hb_task
+                                if not post_task.done():
+                                    post_task.cancel()
+                                    with contextlib.suppress(asyncio.CancelledError):
+                                        await post_task
+
+                            assert r is not None
                             assert r.status_code == 200, r.text
+
+                            started_at = build_times["started"] - t0
+                            finished_at = build_times["finished"] - t0
+                            ticks_during_build = sum(
+                                1 for ts in heartbeats if started_at <= ts <= finished_at
+                            )
+                            assert ticks_during_build >= 5, (
+                                "event loop не продвигался во время build_prompt: "
+                                f"ticks={ticks_during_build}, "
+                                f"started={started_at:.3f}, "
+                                f"finished={finished_at:.3f}"
+                            )
+
                             gap = _max_gap(heartbeats)
                             assert gap < 0.2, (
                                 "event loop blocked during build_prompt: "
