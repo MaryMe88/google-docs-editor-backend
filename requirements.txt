@@ -6,7 +6,7 @@ uvicorn[standard]==0.30.1
 pydantic==2.14.4
 python-dotenv==1.2.4
 httpx==0.28.1
-certifi==2026.10.19
+certifi==2026.11.20
 anyio==4.16.0
 slowapi==0.1.9
 # Транзитивная зависимость slowapi -> limits. Deprecated 3.0.0 требует
